@@ -1,0 +1,51 @@
+[workspace]
+resolver = "3"
+members = [".", "kit", "vendor/rust-glass"]
+
+# Used by vendor/rust-glass, leave it as it is.
+[workspace.package]
+version = "0.4.0"
+edition = "2024"
+rust-version = "1.90"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/MasterKPG/rust-glass"
+
+[package]
+name = "wa-glass"
+version = "1.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+# The floating glass window, live desktop, motion, card grid, viewer and more.
+glass-kit = { path = "kit", features = ["sqlite", "web"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# The connection to WhatsApp. Pinned: its interface changes between versions.
+whatsapp-rust = { version = "=0.9.0", features = ["voip"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+# For the sound and pictures of a call.
+async-channel = "2"
+# For keeping messages before the server hears that they arrived.
+async-trait = "0.1"
+# Sticker packs come as zip files.
+flate2 = "1"
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 8
+strip = true
+
+# For trying things while working on it: built much faster, runs a bit slower.
+# `cargo build --profile quick`
+[profile.quick]
+inherits = "release"
+lto = false
+codegen-units = 64
+incremental = true
+opt-level = 1
+strip = false
+
+[profile.quick.package."*"]
+opt-level = 2

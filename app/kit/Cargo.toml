@@ -1,0 +1,59 @@
+[package]
+name = "glass-kit"
+description = "Everything a liquid glass desktop app needs around rust-glass"
+version = "1.0.0"
+edition = "2024"
+publish = false
+
+[features]
+# A database for large amounts of data. Needs a C compiler to build.
+sqlite = ["dep:rusqlite"]
+# The internet.
+web = ["dep:ureq"]
+
+[dependencies]
+rust-glass = { path = "../vendor/rust-glass" }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# The sound of voice messages.
+opus = "0.4"
+ureq = { version = "3", default-features = false, features = ["native-tls", "json"], optional = true }
+rusqlite = { version = "0.43", features = ["bundled"], optional = true }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.58", features = [
+    "Data_Xml_Dom",
+    "Foundation",
+    "Foundation_Collections",
+    "UI_Notifications",
+    "Devices_Geolocation",
+    "Foundation",
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+    "Win32_Devices_FunctionDiscovery",
+    "Win32_Devices_Properties",
+    "Win32_Media_Audio",
+    "Win32_Media_DirectShow",
+    "Win32_Media_KernelStreaming",
+    "Win32_Media_MediaFoundation",
+    "Win32_Media_Multimedia",
+    "Win32_Security_Cryptography",
+    "Win32_System_Com",
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
+    "Win32_System_Power",
+    "Win32_System_Registry",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+    "Win32_UI_Shell_PropertiesSystem",
+    "Win32_System_Time",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_WindowsAndMessaging",
+] }

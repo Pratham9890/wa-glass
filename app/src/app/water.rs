@@ -1,0 +1,251 @@
+//! The glass: drops, open chats and bars in one piece, so they merge where
+//! they come close. And the faces, names and numbers on the drops.
+
+use glass_kit::prelude::*;
+
+use super::people::{INK, MILK};
+use super::talk::Face;
+use super::sheets::Page;
+use super::{Pools, flow, tap};
+use crate::model::{Login, is_chat};
+
+pub const DARK: Color = Color::rgb(0.05, 0.085, 0.10);
+/// The three people of a group drop: the middle of each in sizes of the drop.
+const THREE: [Vec2; 3] = [vec2(-0.27, -0.23), vec2(0.25, -0.19), vec2(-0.05, 0.25)];
+const THIRD: f32 = 0.26;
+
+fn circle(at: Vec2, r: f32) -> GlassShape {
+    GlassShape::new(Rect::from_center_size(at, Vec2::splat(r * 2.0)), Corner::Circular(r))
+}
+
+impl Pools {
+    /// How large a drop is drawn: more under the mouse, and when it swells.
+    fn size(&self, k: usize) -> f32 {
+        let b = &self.flow.blobs[k];
+        b.size() * (1.0 + 0.05 * self.near[k]) * lerp(self.swell[k], 1.0, b.opened())
+    }
+
+    pub(super) fn glass(&mut self, ctx: &mut Context, shell: &mut Shell, layer: usize) {
+        let mut shapes: Vec<GlassShape> = Vec::with_capacity(48);
+        for (k, b) in self.flow.blobs.iter().enumerate() {
+            let chat = &self.chats[k];
+            let u = b.opened();
+            let s = self.size(k);
+            if s < 1.0 && u < 0.01 {
+                continue;
+            }
+            let lit = ctx.animate_bool(Id::new(("lit", k)), chat.row.unread > 0 || chat.row.marked, Tuning::new(0.5, 1.0)).clamp(0.0, 1.0);
+            self.lit[k] = lit;
+            // A drop has the color of its person, brighter with something new,
+            // and gets dark as it opens so its text can be read.
+            let own = if chat.group() { 0.0 } else { lerp(0.2, 0.8, lit) * (1.0 - u) };
+            let tint = chat.color().lerp(DARK, u).alpha(1.0 - (1.0 - own) * (1.0 - 0.68 * u));
+            let tint = (tint.a > 0.004).then_some(tint);
+            let mut family = 0;
+            let mut add = |shape: GlassShape, join: f32| {
+                shapes.push(shape.tint(tint).join(if family == 0 { 0.0 } else { join.max(0.01) }));
+                family += 1;
+            };
+            if s > 2.0 {
+                let one = smoothstep(0.1, 0.6, u);
+                if chat.group() && one < 1.0 {
+                    // Three small drops become one as the chat opens.
+                    for o in THREE {
+                        let r = lerp(THIRD, 0.5, one) * s;
+                        add(circle(b.head() + o * s * (1.0 - one), r), 0.16 * s);
+                    }
+                } else {
+                    add(circle(b.head(), s * 0.5), 0.0);
+                    // What goes fast draws a little water after it.
+                    let speed = b.speed();
+                    let fast = speed.length();
+                    let long = smoothstep(260.0, 1500.0, fast) * (1.0 - u);
+                    if long > 0.02 && s > 24.0 {
+                        let back = speed * (1.0 / fast) * (s * 0.42 * long);
+                        add(circle(b.head() - back, s * lerp(0.48, 0.34, long)), 0.22 * s);
+                    }
+                }
+            }
+            let card = b.card();
+            let least = card.width().min(card.height());
+            if u > 0.01 && least > 4.0 {
+                add(GlassShape::new(card, Corner::Radius(lerp(least * 0.5, b.r.now().clamp(2.0, least * 0.5), smoothstep(0.05, 0.5, u)))), 4.0 + 42.0 * u);
+            }
+        }
+        // The bars go away while one chat fills the window.
+        let t = self.bars.value;
+        if t > 0.05 {
+            let [tabs, plus, _] = flow::bars(shell.sheet_at);
+            // The plus makes room for the search field.
+            let free = (1.0 - 2.0 * self.find.wide.value).clamp(0.0, 1.0);
+            for (r, tint, t) in [(tabs, DARK.alpha(0.3), t), (plus, MILK.alpha(0.88), t * free)] {
+                if t < 0.05 {
+                    continue;
+                }
+                let r = r.scale_from_center(t, t);
+                shapes.push(GlassShape::new(r, Corner::Capsule).tint(Some(tint)));
+            }
+        }
+        let mut m = shell.tune.control();
+        m.blur += 2.2;
+        let mut g = Glass::group(shapes, m).fuse(17.0);
+        g.each = true;
+        ctx.prepare_glass(Id::new("water glass"), &mut g, false);
+        let area = shell.area(ctx);
+        ctx.painter(layer, area).glass(&g);
+    }
+
+    /// The faces on a drop, its name and the number of new messages.
+    pub(super) fn face(&mut self, ctx: &mut Context, layer: usize, k: usize) {
+        if self.chats[k].row.unread > 0 {
+            self.count[k] = self.chats[k].row.unread;
+        } else if self.chats[k].row.marked {
+            self.count[k] = 0;
+        }
+        let (b, chat, seen) = (&self.flow.blobs[k], &self.chats[k], self.veil[k].clamp(0.0, 1.0));
+        let s = self.size(k);
+        let at = b.head();
+        // In the row of a full chat, the others that are open have a ring.
+        let held = self.shown.open.contains(&k) && self.flow.wide[k] == 0.0;
+        let ring = ctx.animate_bool(Id::new(("ring", k)), held, Tuning::SMOOTH);
+        let one = |ctx: &mut Context, f: &Face, at: Vec2, size: f32| {
+            let r = Rect::from_center_size(at, Vec2::splat(size));
+            if let Some(i) = f.image {
+                ctx.painter(layer, Rect::EVERYTHING).image(r, Corner::Circular(size * 0.5), i, rect(0.0, 0.0, 1.0, 1.0), Color::white(seen));
+            } else {
+                // The letter is laid out at one size and scaled, so growing
+                // drops do not lay out text in every frame.
+                let l = ctx.text.layout(&f.letter, &TextStyle::new(40.0).weight(Weight::Semibold));
+                let mut p = ctx.painter(layer, Rect::EVERYTHING);
+                p.opacity = seen;
+                if chat.group() {
+                    p.fill(r, Corner::Circular(size * 0.5), f.color);
+                }
+                let lit = if chat.group() { 1.0 } else { self.lit[k] * (1.0 - 2.0 * b.opened()).max(0.0) };
+                let ink = Color::WHITE.lerp(INK, lit);
+                p.text_centered(r, &l, ink, size * 0.42 / 40.0);
+            }
+        };
+        if chat.group() {
+            for (f, o) in chat.faces.iter().zip(THREE) {
+                one(ctx, f, at + o * s, s * 0.43);
+            }
+        } else {
+            if let Some(f) = chat.faces.first() {
+                one(ctx, f, at, s * 0.906);
+            }
+        }
+        let mut p = ctx.painter(layer, Rect::EVERYTHING);
+        p.opacity = seen;
+        if ring > 0.01 {
+            p.stroke(Rect::from_center_size(at, Vec2::splat(s + 1.0)), Corner::Circular(s * 0.5), 2.5, MILK.alpha(ring));
+        }
+        // While somebody hurries past others, names would only be in the way.
+        let name = b.name.now().clamp(0.0, 1.0) * seen * (1.0 - smoothstep(130.0, 520.0, b.speed().length()));
+        if name > 0.01 {
+            let l = ctx.text.layout(&chat.short, &TextStyle::new(13.5).weight(Weight::Semibold));
+            let y = at.y + b.size() * 0.5 + if chat.group() { 0.0 } else { 6.0 };
+            let r = Rect::from_min_size(vec2(at.x - l.size.x * 0.5, y), l.size);
+            let mut p = ctx.painter(layer, Rect::EVERYTHING);
+            // Whatever is behind the window, the name can be read.
+            p.shadow(r.expand2(vec2(3.0, -2.0)), Corner::Capsule, 7.0, Color::black(0.42 * name));
+            p.text(r.min, &l, Color::white(name));
+        }
+        // It is muted: a crossed out bell at the lower right.
+        let quiet = ctx.animate_bool(Id::new(("quiet", k)), chat.row.muted > super::talk::now() && b.size() > 34.0, Tuning::SMOOTH) * (1.0 - b.opened());
+        if quiet > 0.02 {
+            let c = at + vec2(s * 0.33, s * 0.33);
+            let mut p = ctx.painter(layer, Rect::EVERYTHING);
+            p.opacity = seen * quiet;
+            p.fill(Rect::from_center_size(c, Vec2::splat(24.0 * quiet)), Corner::Capsule, MILK);
+            p.icon(c, 15.0 * quiet, Icon::BellOff, INK);
+        }
+        let pop = ctx.animate_bool(Id::new(("new", k)), (chat.row.unread > 0 || chat.row.marked) && b.size() > 30.0, Tuning::PRESS).max(0.0);
+        if pop > 0.02 {
+            let (id, style) = (Id::new(("new", k)), TextStyle::new(12.0).weight(Weight::Semibold));
+            let says = if self.count[k] == 0 { "•".to_string() } else { self.count[k].to_string() };
+            // It gets wider for a longer number, and gives a little hop.
+            let want = (ctx.text.layout(&says, &style).size.x + 12.0).max(20.0);
+            let wide = ctx.animate(id.with("wide"), want, Tuning::PRESS).max(20.0);
+            let hop = 1.0 + 0.16 * (std::f32::consts::PI * super::trade::turned(ctx, id.with("hop"), &says)).sin();
+            // In the right edge of the screen only its left half is seen.
+            let side = if at.x + s * 0.5 > ctx.screen.max.x { -1.0 } else { 1.0 };
+            let c = at + vec2((s * 0.24 + 10.0) * side, 10.0 - s * 0.5);
+            let r = Rect::from_center_size(c, vec2(wide, 20.0) * pop * hop);
+            let mut p = ctx.painter(layer, Rect::EVERYTHING);
+            p.opacity = seen;
+            p.fill(r, Corner::Capsule, MILK);
+            super::trade::count(ctx, layer, id, r, &says, &style, INK.fade(seen), pop);
+        }
+    }
+
+    pub(super) fn bars(&mut self, ctx: &mut Context, shell: &mut Shell, layer: usize) {
+        let on = self.shown.full.is_none();
+        let t = self.bars.value;
+        if t < 0.3 {
+            return;
+        }
+        let [tabs, plus, _] = flow::bars(shell.sheet_at);
+        let field = flow::search_field(shell.sheet_at, self.find.wide.value.max(0.0));
+        self.find_bar(ctx, shell, layer, field, t.min(1.0));
+        let mut ui = Ui::new(ctx, layer, Id::new("bar buttons"), shell.sheet_at);
+        ui.opacity = ((t - 0.5) * 2.0).clamp(0.0, 1.0);
+        ui.enabled = on;
+        let clear = Color::TRANSPARENT;
+        let y = tabs.center().y;
+        let items = [(Icon::Chat, "Chats"), (Icon::Ring, "Updates"), (Icon::Phone, "Calls")];
+        for (n, (icon, name)) in items.into_iter().enumerate() {
+            let at = vec2(tabs.min.x + 75.0 + 46.0 * n as f32, y);
+            let here = match n {
+                1 => self.sheets.left.shows(&Page::Updates),
+                2 => self.sheets.left.shows(&Page::Calls),
+                _ => !self.sheets.left.shows(&Page::Updates) && !self.sheets.left.shows(&Page::Calls),
+            };
+            let plate = Color::white(0.2 * ui.ctx.animate_bool(Id::new(("here", n)), here, Tuning::SNAP));
+            if tap(&mut ui, Id::new(name), at, 38.0, icon, name, plate, Color::WHITE) && on {
+                match n {
+                    0 => {
+                        self.sheets.left.close();
+                        self.reset();
+                    }
+                    1 => self.page_toggle(Page::Updates, Rect::from_center_size(at, Vec2::splat(38.0))),
+                    _ => self.page_toggle(Page::Calls, Rect::from_center_size(at, Vec2::splat(38.0))),
+                }
+            }
+        }
+        // Somebody posted something.
+        let new = ui.ctx.animate_bool(Id::new("updates new"), self.updates_new(), Tuning::PRESS).max(0.0);
+        if new > 0.02 {
+            ui.painter().fill(Rect::from_center_size(vec2(tabs.min.x + 75.0 + 46.0 + 12.0, y - 12.0), Vec2::splat(8.0 * new)), Corner::Capsule, MILK);
+        }
+        if !self.find.on && self.find.wide.value < 0.2 && tap(&mut ui, Id::new("new chat"), plus.center(), 44.0, Icon::Plus, "New chat", clear, INK) && on {
+            self.pick_open(plus, Vec::new());
+            ctx.request_repaint();
+        }
+    }
+
+    /// Said without any glass: there is nobody yet, or chats are on their way.
+    pub(super) fn quiet_words(&mut self, ctx: &mut Context, shell: &mut Shell, layer: usize) {
+        let Some(a) = self.office.acc() else { return };
+        let empty = self.chats.iter().all(|c| c.gone || !is_chat(&c.row.id));
+        let text = match a.info.login {
+            Login::Syncing(0) => Some("Loading your chats from your phone".to_string()),
+            Login::Syncing(n) => Some(format!("Loading your chats from your phone, {n} %")),
+            Login::Offline => Some("No connection. Trying again…".into()),
+            Login::Online if empty && self.office.going.is_none() => Some("No chats yet. Press the plus to start one.".into()),
+            _ => None,
+        };
+        let text = text.filter(|_| !self.login.panel.on && !self.pond.on && self.shown.full.is_none() && !shell.side_there());
+        let Some((text, seen)) = super::trade::said(ctx, Id::new("quiet words"), text) else { return };
+        let l = ctx.text.layout(&text, &TextStyle::new(if empty { 15.0 } else { 12.5 }).weight(Weight::Medium));
+        let b = shell.body;
+        let c = if empty { b.center() } else { vec2(b.center().x, b.min.y + 20.0) };
+        // From the middle to the top once the first chats are there.
+        let high = ctx.animate(Id::new("quiet words").with("y"), c.y - b.min.y, Tuning::SMOOTH);
+        let r = Rect::from_center_size(vec2(c.x, b.min.y + high + 8.0 * (1.0 - seen)), l.size);
+        let mut p = ctx.painter(layer, Rect::EVERYTHING);
+        p.opacity = seen;
+        p.shadow(r.expand(4.0), Corner::Capsule, 10.0, INK.alpha(0.5));
+        p.text(r.min, &l, Color::WHITE);
+    }
+}
