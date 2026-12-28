@@ -163,6 +163,10 @@ impl Pools {
         let mut m = shell.tune.control();
         m.blur += 2.2;
         let mut g = Glass::new(r, Corner::Capsule, m);
+        // In the strip the button is like the ones beside it, only the field is glass.
+        if shell.side_there() {
+            g.presence = smoothstep(0.0, 0.35, w);
+        }
         g.shapes[0].tint = Some(super::water::DARK.alpha(0.3 + 0.3 * w.min(1.0)));
         ctx.prepare_glass(Id::new("find glass"), &mut g, false);
         let area = shell.area(ctx);
@@ -176,7 +180,7 @@ impl Pools {
         ui.enabled = live;
         ui.clip = r;
         let (clear, y) = (Color::TRANSPARENT, r.center().y);
-        let glass = vec2(r.min.x + 24.0, y);
+        let glass = vec2(r.min.x + (r.width() * 0.5).min(24.0), y);
         if !self.find.on {
             if tap(&mut ui, id, glass, 44.0, Icon::Search, "Search", clear, Color::WHITE) && live {
                 self.find_open();

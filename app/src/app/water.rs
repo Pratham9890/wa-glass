@@ -56,6 +56,9 @@ impl Pools {
                     }
                 } else {
                     add(circle(b.head(), s * 0.5), 0.0);
+                    if self.side.tucked.contains_key(&k) && u < 0.01 {
+                        add(glass_kit::shell::rim(ctx.screen, b.head(), s), glass_kit::shell::RIM);
+                    }
                     // What goes fast draws a little water after it.
                     let speed = b.speed();
                     let fast = speed.length();

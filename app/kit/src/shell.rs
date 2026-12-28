@@ -160,6 +160,17 @@ pub struct Shell {
     tabs: Option<Rect>,
 }
 
+/// Over how many points a drop runs into the edge of the screen.
+pub const RIM: f32 = 46.0;
+
+/// The water behind the edge of the screen that a drop grows out of. It is
+/// just outside, so only what runs together with the drop is seen.
+pub fn rim(screen: Rect, at: Vec2, size: f32) -> GlassShape {
+    let half = vec2(60.0, size * 0.5 + 34.0);
+    let x = if at.x > screen.center().x { screen.max.x + half.x + 2.0 } else { screen.min.x - half.x - 2.0 };
+    GlassShape::new(Rect::from_center_size(vec2(x, at.y), half * 2.0), Corner::Radius(20.0))
+}
+
 impl Shell {
     fn new(folder: PathBuf, testing: bool) -> Self {
         let settings = Settings::open(&folder);
@@ -515,6 +526,12 @@ impl Shell {
             // Darker the smaller it is: names have to be read on any page.
             let less = (1.0 - body.width() / 900.0).clamp(0.0, 1.0);
             sheet.shapes[0].tint = Some(Color::rgb(0.05, 0.085, 0.10).alpha(0.46 * less));
+        }
+        if self.aside.is_some() && body.width() < 160.0 {
+            // At the edge of the screen it grows out of it.
+            let tint = sheet.shapes[0].tint;
+            sheet.shapes.push(rim(ctx.screen, body.center(), body.height()).tint(tint).join((RIM * ((160.0 - body.width()) / 70.0).clamp(0.0, 1.0)).max(0.01)));
+            sheet.each = true;
         }
         ctx.prepare_glass(id, &mut sheet, false);
         for p in &mut self.pulls {
