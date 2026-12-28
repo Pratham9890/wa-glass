@@ -1,0 +1,1143 @@
+//! The call that is on: a sheet of glass of its own with the face or the
+//! picture of the others, or small at the top while you do something else.
+
+use std::f32::consts::TAU;
+use std::time::Duration;
+
+use glass_kit::prelude::*;
+use glass_kit::rust_glass::paint::Feather;
+use glass_kit::sound::Player;
+use glass_kit::win;
+
+use super::gear::{self, Gear};
+use super::panel::Panel;
+use super::people::{self, INK, MILK};
+use super::sheets::{Go, Page};
+use super::water::DARK;
+use super::{Pools, clips, form, tap};
+use crate::model::*;
+
+/// Nobody calls more people at once.
+pub const MOST: usize = 31;
+/// The end is said for so long.
+const BYE: f64 = 2.2;
+/// An emoji floats for so long.
+const FLOATS: f64 = 3.0;
+const RED: Color = Color::hex(0xe0564a);
+const CHEERS: [&str; 6] = ["👍", "❤️", "😂", "😮", "👏", "🎉"];
+const SMALL: Vec2 = vec2(312.0, 62.0);
+
+type Film = Option<(ImageId, (u32, u32))>;
+
+#[derive(Clone, PartialEq)]
+pub enum Stage {
+    Dials,
+    Rings,
+    /// Somebody has to let you in.
+    Outside,
+    Talks,
+    Over(String),
+}
+
+#[derive(Default)]
+pub struct Guest {
+    pub who: PersonId,
+    pub here: bool,
+    pub muted: bool,
+    pub hand: bool,
+    pub cheer: Option<(String, f64)>,
+    film: Film,
+}
+
+pub struct Now {
+    turn: u32,
+    /// The account it belongs to.
+    n: usize,
+    /// The person or the group. Empty if it is a call at an address.
+    pub who: PersonId,
+    name: String,
+    pub group: bool,
+    pub stage: Stage,
+    /// When this stage began, and when the talking did.
+    since: f64,
+    talks: Option<f64>,
+    pub guests: Vec<Guest>,
+    pub muted: bool,
+    pub camera: bool,
+    /// The other one shows a picture, in a call with one person.
+    pub sees: bool,
+    pub hand: bool,
+    cheer: Option<(String, f64)>,
+    pub waiting: Vec<PersonId>,
+    pub lead: bool,
+    pub shut: bool,
+    pub address: String,
+    me: Film,
+    gear: Option<Gear>,
+    /// How loud you and they were just now, evened out.
+    breath: [f32; 2],
+}
+
+pub struct OnCall {
+    panel: Panel,
+    pub now: Option<Now>,
+    turn: u32,
+    pub small: bool,
+    pub full: bool,
+    /// How far the small one has come out.
+    t: Spring,
+    moved: Vec2,
+    cheers: bool,
+    jobs: Jobs<()>,
+    /// The sound that runs, and whether somebody calls you.
+    bell: Option<(Player, bool)>,
+    /// What the address that is being made is for.
+    pub wants: Option<bool>,
+}
+
+impl OnCall {
+    pub fn new(ctx: &Context) -> Self {
+        Self { panel: Panel::default(), now: None, turn: 0, small: false, full: false, t: Spring::new(0.0), moved: Vec2::ZERO, cheers: false, jobs: Jobs::new(ctx), bell: None, wants: None }
+    }
+    pub fn on(&self) -> bool {
+        self.now.as_ref().is_some_and(|n| !matches!(n.stage, Stage::Over(_)))
+    }
+}
+
+impl Now {
+    fn says(&self, time: f64) -> String {
+        match &self.stage {
+            Stage::Dials => "Calling".into(),
+            Stage::Rings => "Ringing".into(),
+            Stage::Outside => "Waiting for approval".into(),
+            Stage::Talks => crate::link::length((time - self.talks.unwrap_or(time)) as u32),
+            Stage::Over(why) => why.clone(),
+        }
+    }
+    fn guest(&mut self, who: &str) -> &mut Guest {
+        // A call with one person has only one who can be meant.
+        let at = if self.group { self.guests.iter().position(|g| g.who == who) } else { Some(0).filter(|_| !self.guests.is_empty()) };
+        let at = at.unwrap_or_else(|| {
+            self.guests.push(Guest { who: who.into(), here: true, ..Default::default() });
+            self.guests.len() - 1
+        });
+        &mut self.guests[at]
+    }
+    fn films(&mut self) -> Vec<ImageId> {
+        self.guests.iter_mut().filter_map(|g| g.film.take()).chain(self.me.take()).map(|f| f.0).collect()
+    }
+}
+
+/// The tiles of `n` people in `area`, as large as they get.
+fn grid(n: usize, area: Rect) -> Vec<Rect> {
+    let gap = 10.0;
+    let size = |c: usize| {
+        let rows = n.div_ceil(c);
+        vec2((area.width() - gap * (c - 1) as f32) / c as f32, (area.height() - gap * (rows - 1) as f32) / rows as f32)
+    };
+    let worth = |c: usize| size(c).x.min(size(c).y * 1.25);
+    let c = (1..=n.max(1)).max_by(|a, b| worth(*a).total_cmp(&worth(*b))).unwrap_or(1);
+    let s = size(c);
+    (0..n)
+        .map(|k| {
+            // The last row stands in the middle.
+            let (x, y) = (k % c, k / c);
+            let count = c.min(n - y * c) as f32;
+            let left = area.center().x - (count * s.x + (count - 1.0) * gap) * 0.5;
+            Rect::from_min_size(vec2(left + x as f32 * (s.x + gap), area.min.y + y as f32 * (s.y + gap)), s)
+        })
+        .collect()
+}
+
+/// What a click in the call was for.
+enum Act {
+    No,
+    Mute,
+    Camera,
+    Hand,
+    Cheers,
+    Cheer(&'static str),
+    People,
+    Small,
+    Full,
+    End,
+    Let(PersonId, bool),
+    Large,
+}
+
+/// Dark enough to be read over any picture.
+const DOOR: Color = Color::hex(0x23262e);
+
+impl Pools {
+    // ----- how it begins and ends -----
+
+    /// Whether you are talking to somebody now.
+    pub(super) fn called(&self) -> bool {
+        self.line.on()
+    }
+
+    /// Calls a person or a group.
+    pub(super) fn call_out(&mut self, ctx: &mut Context, shell: &mut Shell, who: &str, video: bool) {
+        if who == self.me() {
+            return shell.say("You can't call yourself");
+        }
+        let group = who.ends_with("@g.us") || self.chat_of(who).is_some_and(|k| self.chats[k].group());
+        let count = self.chat_of(who).map_or(0, |k| (self.chats[k].row.members as usize).max(self.chats[k].members.len()));
+        if group && count > MOST + 1 {
+            shell.say(format!("At most {} people can be called at once. Choose them here.", MOST));
+            self.page_open(Page::Dial, super::accounts::button(shell.sheet_at));
+            return;
+        }
+        let to = if group { Dial::Group(who.into()) } else { Dial::People(vec![who.into()]) };
+        let home = self.chat_of(who).map_or(ctx.screen, |k| Rect::from_center_size(self.flow.blobs[k].head(), Vec2::splat(56.0)));
+        let guests = if group { Vec::new() } else { vec![who.to_string()] };
+        self.call_begin(ctx, shell, self.office.now, to, who.into(), group, guests, video, home);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn call_begin(&mut self, ctx: &mut Context, shell: &mut Shell, n: usize, to: Dial, who: PersonId, group: bool, guests: Vec<PersonId>, video: bool, home: Rect) {
+        if self.line.on() {
+            self.line.small = false;
+            if !matches!(to, Dial::Answer(_)) {
+                shell.say("You're already in a call");
+                return;
+            }
+            self.call_end(ctx);
+        }
+        self.call_forget();
+        // Nothing else sounds meanwhile.
+        self.voice.stop();
+        self.film_quiet();
+        let name = if !who.is_empty() {
+            self.title_of(&who)
+        } else if guests.is_empty() {
+            "Call".into()
+        } else {
+            let names: Vec<String> = guests.iter().map(|g| self.title_of(g)).collect();
+            if names.len() > 3 { format!("{} and {} more", names[..2].join(", "), names.len() - 2) } else { names.join(", ") }
+        };
+        self.line.turn += 1;
+        let turn = self.line.turn;
+        let address = if let Dial::Address(a) = &to { a.clone() } else { String::new() };
+        let answers = matches!(to, Dial::Answer(_));
+        let mut gear = None;
+        if !self.made_up {
+            let (mut g, wires) = Gear::start(&self.voice.mic, &self.voice.speaker, self.line.jobs.tell());
+            if video {
+                g.camera(Some(&self.voice.camera));
+            }
+            gear = Some(g);
+            self.ask_of(n, Ask::Dial { turn, to, video, wires });
+            win::keep_awake(true);
+        }
+        let guests = guests.into_iter().map(|who| Guest { who, ..Default::default() }).collect();
+        self.line.now = Some(Now {
+            turn,
+            n,
+            who,
+            name,
+            group,
+            stage: Stage::Dials,
+            since: ctx.time,
+            talks: None,
+            guests,
+            muted: false,
+            camera: video,
+            // Somebody who calls with video shows it at once.
+            sees: video && !answers,
+            hand: false,
+            cheer: None,
+            waiting: Vec::new(),
+            lead: false,
+            shut: false,
+            address,
+            me: None,
+            gear,
+            breath: [0.0; 2],
+        });
+        (self.line.small, self.line.full, self.line.cheers, self.line.moved) = (false, false, false, Vec2::ZERO);
+        self.line.panel.open(home);
+        self.dirty = true;
+        ctx.request_repaint();
+    }
+
+    /// Hangs up.
+    pub(super) fn call_end(&mut self, ctx: &mut Context) {
+        if let Some(c) = &self.line.now {
+            self.ask_of(c.n, Ask::InCall { turn: c.turn, what: CallDo::End });
+        }
+        self.call_over(ctx, String::new());
+    }
+
+    /// This account goes: so does its call, and the others move up.
+    pub(super) fn call_without(&mut self, ctx: &mut Context, n: usize) {
+        match self.line.now.as_ref().map(|c| c.n) {
+            Some(at) if at == n => {
+                self.call_end(ctx);
+                self.call_forget();
+                self.line.panel.close();
+            }
+            Some(at) if at > n => self.line.now.as_mut().unwrap().n -= 1,
+            _ => {}
+        }
+    }
+
+    /// It is over. Without a word why it goes at once.
+    fn call_over(&mut self, ctx: &mut Context, why: String) {
+        self.line.bell = None;
+        win::keep_awake(false);
+        let Some(c) = &mut self.line.now else { return };
+        c.gear = None;
+        c.since = if why.is_empty() { ctx.time - BYE } else { ctx.time };
+        c.stage = Stage::Over(why);
+        self.line.cheers = false;
+        ctx.request_repaint();
+    }
+
+    fn call_forget(&mut self) {
+        if let Some(mut c) = self.line.now.take() {
+            self.trash.extend(c.films());
+        }
+    }
+
+    pub(super) fn call_news(&mut self, ctx: &mut Context, shell: &mut Shell, turn: u32, what: CallNews) {
+        let time = ctx.time;
+        let Some(c) = self.line.now.as_mut().filter(|c| c.turn == turn && !matches!(c.stage, Stage::Over(_))) else { return };
+        ctx.request_repaint();
+        match what {
+            CallNews::Rings if c.stage == Stage::Dials => (c.stage, c.since) = (Stage::Rings, time),
+            CallNews::Rings => {}
+            CallNews::Talks => {
+                (c.stage, c.since, c.talks) = (Stage::Talks, time, Some(time));
+                if !c.group {
+                    c.guests.iter_mut().for_each(|g| g.here = true);
+                }
+            }
+            CallNews::Outside => (c.stage, c.since) = (Stage::Outside, time),
+            CallNews::People(all) => {
+                // A call with one person gets one of several people.
+                c.group = true;
+                let mut old = std::mem::take(&mut c.guests);
+                c.guests = all
+                    .into_iter()
+                    .map(|(who, here)| match old.iter().position(|g| g.who == who) {
+                        Some(k) => Guest { here, ..old.swap_remove(k) },
+                        None => Guest { who, here, ..Default::default() },
+                    })
+                    .collect();
+                self.trash.extend(old.into_iter().filter_map(|g| g.film).map(|f| f.0));
+            }
+            CallNews::Muted(who, on) => c.guest(&who).muted = on,
+            CallNews::Hand(who, on) => c.guest(&who).hand = on,
+            CallNews::Cheer(who, e) => c.guest(&who).cheer = (!e.is_empty()).then_some((e, time)),
+            CallNews::Picture(on) => {
+                c.sees = on;
+                if !on {
+                    self.trash.extend(c.guests.iter_mut().filter_map(|g| g.film.take()).map(|f| f.0));
+                }
+            }
+            CallNews::NoCamera => {
+                c.camera = false;
+                if let Some(g) = &mut c.gear {
+                    g.camera(None);
+                }
+                self.trash.extend(c.me.take().map(|f| f.0));
+                shell.say("They answered without video");
+            }
+            CallNews::Door { who, lead, shut } => (c.waiting, c.lead, c.shut) = (who, lead, shut),
+            CallNews::Over(how) => {
+                let long = c.says(time);
+                let words = match how {
+                    How::Talked => format!("Call ended, {long}"),
+                    How::You => String::new(),
+                    How::Refused => "Declined".into(),
+                    How::Busy => "On another call".into(),
+                    How::Nobody => "No answer".into(),
+                    How::Failed(why) => why,
+                };
+                self.call_over(ctx, words);
+            }
+        }
+    }
+
+    /// News for the call that is on, for tests.
+    pub fn call_test(&mut self, ctx: &mut Context, shell: &mut Shell, what: CallNews) {
+        let turn = self.line.turn;
+        self.call_news(ctx, shell, turn, what);
+    }
+
+    /// Changes something in the call, here and for the others.
+    pub(super) fn call_do(&mut self, what: CallDo) {
+        let camera = self.voice.camera.clone();
+        let Some(c) = &mut self.line.now else { return };
+        match &what {
+            CallDo::Mute(on) => {
+                c.muted = *on;
+                if let Some(g) = &c.gear {
+                    g.mute(*on);
+                }
+            }
+            CallDo::Camera(on) => {
+                c.camera = *on;
+                if let Some(g) = &mut c.gear {
+                    g.camera(on.then_some(&camera));
+                }
+                if !on {
+                    self.trash.extend(c.me.take().map(|f| f.0));
+                }
+            }
+            CallDo::Hand(on) => c.hand = *on,
+            CallDo::Door(on) => c.shut = *on,
+            CallDo::Let(who, _) => c.waiting.retain(|w| w != who),
+            _ => {}
+        }
+        let (n, turn) = (c.n, c.turn);
+        self.ask_of(n, Ask::InCall { turn, what });
+    }
+
+    // ----- every frame -----
+
+    /// Rings here, or quietly while it rings at the others.
+    pub(super) fn bells(&mut self, ctx: &mut Context, shell: &Shell) {
+        let rings = self.ring_on() && self.teller.rules.sound && self.teller.rules.calls;
+        let waits = self.line.now.as_ref().is_some_and(|c| matches!(c.stage, Stage::Dials | Stage::Rings));
+        let want = if shell.testing || self.made_up {
+            None
+        } else if self.line.on() {
+            // Somebody else calls meanwhile: that is only shown.
+            waits.then_some(false)
+        } else {
+            rings.then_some(true)
+        };
+        match (&mut self.line.bell, want) {
+            (Some((p, kind)), Some(w)) if *kind == w => {
+                if p.over() {
+                    p.seek(0.0);
+                    p.go_on();
+                }
+            }
+            (b, Some(w)) => *b = Some((Player::new(std::sync::Arc::new(gear::bell(w)), &self.voice.speaker, 0.0, 1.0, false), w)),
+            (b, None) => *b = None,
+        }
+        // It rings again and again, also while nothing else moves.
+        if self.line.bell.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(120));
+        }
+    }
+
+    /// Made-up people are called with nothing behind it.
+    fn call_plays(&mut self, ctx: &mut Context, shell: &mut Shell) {
+        let Some(c) = &self.line.now else { return };
+        let (turn, t, group) = (c.turn, ctx.time - c.since, c.group);
+        match c.stage {
+            Stage::Dials if t > 0.9 => self.call_news(ctx, shell, turn, CallNews::Rings),
+            Stage::Rings if t > 1.6 => {
+                self.call_news(ctx, shell, turn, CallNews::Talks);
+                if group {
+                    let who = self.line.now.as_ref().map(|c| c.who.clone()).unwrap_or_default();
+                    let mut all: Vec<PersonId> = self.chat_of(&who).map(|k| self.chats[k].members.clone()).unwrap_or_default();
+                    if all.is_empty() {
+                        all = self.line.now.as_ref().map(|c| c.guests.iter().map(|g| g.who.clone()).collect()).unwrap_or_default();
+                    }
+                    all.retain(|w| w != people::ME);
+                    let last = all.len().saturating_sub(1);
+                    self.call_news(ctx, shell, turn, CallNews::People(all.into_iter().enumerate().map(|(n, w)| (w, n < last || last == 0)).collect()));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The newest pictures become images.
+    fn call_films(&mut self, ctx: &mut Context) {
+        let made_up = self.made_up;
+        let Some(c) = &mut self.line.now else { return };
+        let mut new = Vec::new();
+        let mut me = None;
+        if let Some(g) = &c.gear {
+            (new, me) = (g.seen(), g.me());
+        } else if made_up && c.stage == Stage::Talks {
+            // Whoever is first, and one more in a group.
+            if c.sees {
+                let t = ctx.time as f32;
+                let two = if c.group { 2 } else { 1 };
+                new.extend(c.guests.iter().take(two).enumerate().map(|(n, g)| (g.who.clone(), super::round::made_face(t + n as f32 * 1.7, 240))));
+                ctx.request_repaint();
+            }
+            me = c.camera.then(|| super::round::made_face(ctx.time as f32 + 4.0, 240));
+        } else if made_up && c.camera {
+            me = Some(super::round::made_face(ctx.time as f32 + 4.0, 240));
+        }
+        for (who, p) in new {
+            clips::put(ctx, &mut c.guest(&who).film, p);
+        }
+        if let Some(p) = me.filter(|_| c.camera) {
+            clips::put(ctx, &mut c.me, p);
+        }
+    }
+
+    pub(super) fn calling(&mut self, ctx: &mut Context, shell: &mut Shell) {
+        self.line.jobs.done();
+        self.bells(ctx, shell);
+        if self.made_up {
+            self.call_plays(ctx, shell);
+        }
+        self.call_films(ctx);
+        let Some(c) = &mut self.line.now else {
+            self.line.panel.on = false;
+            return;
+        };
+        if let Some(e) = c.gear.as_ref().and_then(Gear::problem) {
+            shell.say(e);
+        }
+        // Loud comes at once and goes slowly, like a breath.
+        let loud = match &c.gear {
+            Some(g) => g.loud(),
+            None if c.stage == Stage::Talks => (0.0, (0.45 + 0.4 * (ctx.time as f32 * 5.0).sin()) * (0.5 + 0.5 * (ctx.time as f32 * 0.9).sin())),
+            None => (0.0, 0.0),
+        };
+        for (b, l) in c.breath.iter_mut().zip([loud.0, loud.1]) {
+            let speed = if l > *b { 18.0 } else { 5.0 };
+            *b += (l - *b) * (1.0 - (-ctx.dt * speed).exp());
+        }
+        let over = matches!(c.stage, Stage::Over(_));
+        if over && ctx.time - c.since >= BYE {
+            self.line.panel.close();
+            self.line.small = false;
+        } else if c.breath[0].max(c.breath[1]) > 0.02 {
+            ctx.request_repaint();
+        } else {
+            // The clock goes on.
+            ctx.request_repaint_after(Duration::from_millis(200));
+        }
+        let gone = over && ctx.time - c.since >= BYE;
+        // Where something else opens at the right, it gets out of the way.
+        let small = (self.lock.on || self.line.small || self.sheets.right.on() || self.pick.panel.on || self.list.on()) && !gone;
+        let room = shell.room(ctx);
+        let spot = Rect::from_center_size(vec2(room.center().x, room.min.y + 47.0), SMALL);
+        let mut act = Act::No;
+        self.line.panel.free = true;
+        if small || gone {
+            if self.line.panel.on {
+                self.line.panel.toward(spot);
+                self.line.panel.close();
+            }
+        } else if !self.line.panel.on {
+            self.line.panel.open(spot);
+        }
+        let there = self.call_large(ctx, shell, room, &mut act);
+        self.call_small(ctx, shell, spot, small, &mut act);
+        if gone && !there && self.line.t.value < 0.01 {
+            self.call_forget();
+            self.dirty = true;
+            return;
+        }
+        let Some(c) = &self.line.now else { return };
+        match act {
+            Act::No => {}
+            Act::Mute => self.call_do(CallDo::Mute(!c.muted)),
+            Act::Camera => self.call_do(CallDo::Camera(!c.camera)),
+            Act::Hand => self.call_do(CallDo::Hand(!c.hand)),
+            Act::Cheers => self.line.cheers = !self.line.cheers,
+            Act::Cheer(e) => {
+                self.line.cheers = false;
+                self.call_do(CallDo::Cheer(e.into()));
+                if let Some(c) = &mut self.line.now {
+                    c.cheer = Some((e.into(), ctx.time));
+                }
+            }
+            Act::People => {
+                self.page_open(Page::Bring, spot);
+                ctx.request_repaint();
+            }
+            Act::Small => self.line.small = true,
+            Act::Large if self.lock.on => {}
+            Act::Large => {
+                self.line.small = false;
+                // What stands in its place goes.
+                self.sheets.right.close();
+                self.pick.panel.close();
+                self.list.close();
+                self.dirty = true;
+            }
+            Act::Full => self.line.full = !self.line.full,
+            Act::End => {
+                if self.line.on() {
+                    self.call_end(ctx);
+                } else if let Some(c) = &mut self.line.now {
+                    c.since = ctx.time - BYE;
+                }
+            }
+            Act::Let(who, yes) => self.call_do(CallDo::Let(who, yes)),
+        }
+    }
+
+    /// The color, letter, picture and name of somebody, also of another
+    /// account.
+    fn call_face(&self, who: &str) -> (Color, String, Option<ImageId>, String) {
+        let c = self.line.now.as_ref();
+        if c.is_some_and(|c| c.n == self.office.now) && !who.is_empty() {
+            let (color, letter, image) = self.look_of(who);
+            return (color, letter, image, self.title_of(who));
+        }
+        let name = c.map(|c| c.name.clone()).unwrap_or_default();
+        (self.color(who), name.chars().next().unwrap_or('?').to_uppercase().to_string(), None, name)
+    }
+
+    fn call_large(&mut self, ctx: &mut Context, shell: &mut Shell, room: Rect, act: &mut Act) -> bool {
+        let Some(c) = &self.line.now else { return false };
+        let time = ctx.time;
+        // The sheet takes the shape of what it shows.
+        let films = c.guests.iter().filter(|g| g.film.is_some()).count();
+        let alone = (!c.group).then(|| c.guests.first().and_then(|g| g.film).or(c.me)).flatten();
+        let size = if self.line.full {
+            room.size() - Vec2::splat(24.0)
+        } else if let Some((_, (w, h))) = alone {
+            let most = Rect::from_min_size(Vec2::ZERO, vec2((room.width() - 40.0).min(820.0), (room.height() - 60.0).min(600.0)));
+            let s = contain(w as f32 / h.max(1) as f32, most).size();
+            vec2(s.x.max(330.0), s.y.max(300.0))
+        } else if c.group && (films > 0 || c.me.is_some() || c.guests.len() > 2) {
+            vec2((room.width() - 40.0).min(600.0), (room.height() - 60.0).min(500.0))
+        } else {
+            vec2(if c.group { 400.0 } else { 330.0 }, 420.0f32.min(room.height() - 30.0))
+        };
+        let half = size * 0.5 + Vec2::splat(12.0);
+        let inside = |p: Vec2| vec2(p.x.clamp(room.min.x + half.x, (room.max.x - half.x).max(room.min.x + half.x)), p.y.clamp(room.min.y + half.y, (room.max.y - half.y).max(room.min.y + half.y)));
+        let at = if self.line.full { room.center() } else { inside(room.center() + self.line.moved) };
+        self.line.moved = if self.line.full { self.line.moved } else { at - room.center() };
+        let target = Rect::from_center_size(at, size);
+
+        let mut panel = std::mem::take(&mut self.line.panel);
+        let mut drag = Vec2::ZERO;
+        let there = panel.show(ctx, shell, "call", target, true, |ui, _| {
+            let Some(c) = &self.line.now else { return };
+            let all = ui.max_rect.expand(22.0);
+            let grip = ui.interact(Id::new("call grip"), all, Sense::Drag);
+            drag = grip.delta;
+            let (_, _, _, name) = self.call_face(&c.who);
+            let name = if c.who.is_empty() { c.name.clone() } else { name };
+            let over = matches!(c.stage, Stage::Over(_));
+            let foot = all.max.y - 48.0;
+            if let Some(film) = alone {
+                self.call_picture(ui, all, film);
+            } else if c.group && !c.guests.is_empty() {
+                self.call_tiles(ui, Rect { min: vec2(all.min.x + 16.0, all.min.y + 62.0), max: vec2(all.max.x - 16.0, foot - 44.0) });
+            } else {
+                self.call_drop(ui, all, &name);
+            }
+            // The name stands above a picture or many, and below one drop.
+            let says = c.says(time);
+            let above = alone.is_some() || (c.group && !c.guests.is_empty());
+            if above {
+                let room = all.width() - 130.0;
+                let a = fit(ui, &name, &TextStyle::new(15.0).weight(Weight::Semibold), room);
+                let b = fit(ui, &says, &TextStyle::new(12.5), room);
+                let mut p = ui.painter();
+                p.text(all.min + vec2(20.0, 13.0), &a, Color::WHITE);
+                p.text(all.min + vec2(20.0, 33.0), &b, Color::white(0.82));
+            }
+            if let Some(n) = ui.access(Id::new("call says"), Role::Label, all) {
+                n.label(format!("{name}, {says}"));
+            }
+            let (clear, white) = (Color::TRANSPARENT, Color::WHITE);
+            let top = all.min.y + 28.0;
+            if tap(ui, Id::new("call small"), vec2(all.max.x - 28.0, top), 36.0, Icon::Shrink, "Make the call small", clear, white) {
+                *act = Act::Small;
+            }
+            if above && tap(ui, Id::new("call full"), vec2(all.max.x - 64.0, top), 36.0, Icon::Grow, if self.line.full { "Normal size" } else { "Fill the window" }, clear, white) {
+                *act = Act::Full;
+            }
+            // Your own picture, in the corner above the buttons.
+            if let Some((i, (w, h))) = c.me.filter(|_| alone.is_some_and(|a| Some(a.0) != c.me.map(|m| m.0))) {
+                let s = vec2(118.0, 118.0 * h as f32 / w.max(1) as f32);
+                let r = Rect::from_min_size(vec2(all.max.x - 16.0 - s.x, foot - 40.0 - s.y), s);
+                let mut p = ui.painter();
+                p.shadow(r, 16.0, 14.0, Color::black(0.35));
+                p.image(r, 16.0, i, rect(0.0, 0.0, 1.0, 1.0), Color::WHITE);
+                p.stroke(r, 16.0, 1.5, Color::white(0.55));
+            }
+            if let Some((e, since)) = &c.cheer {
+                floats(ui, e, vec2(all.center().x, foot - 60.0), time - since);
+            }
+            if !over {
+                self.call_door(ui, vec2(all.center().x, foot - 56.0), all.width() - 40.0, act);
+                self.call_buttons(ui, vec2(all.center().x, foot), act);
+            }
+        });
+        self.line.panel = panel;
+        if drag != Vec2::ZERO && !self.line.full {
+            self.line.moved += drag;
+            ctx.request_repaint();
+        }
+        there
+    }
+
+    /// One picture that fills the sheet, darker where words are.
+    fn call_picture(&self, ui: &mut Ui, all: Rect, (i, (w, h)): (ImageId, (u32, u32))) {
+        let r = all.shrink(1.0);
+        let shape = w as f32 / h.max(1) as f32;
+        let mut p = ui.painter();
+        // In a sheet of another shape nothing of the picture is cut off.
+        let odd = (shape / (r.width() / r.height()) - 1.0).abs() > 0.25;
+        if odd {
+            p.fill(r, 29.0, Color::black(0.5));
+            p.image(contain(shape, r), 12.0, i, rect(0.0, 0.0, 1.0, 1.0), Color::WHITE);
+        } else {
+            p.image(r, 29.0, i, cover(shape, r), Color::WHITE);
+        }
+        let up = vec2(0.0, 1.0);
+        let (dark, clear) = (Color::black(0.55), Color::black(0.0));
+        let m = p.add_mask(r, 29.0, false, Feather::default());
+        p.with_mask(m, |p| {
+            p.gradient(Rect { min: r.min, max: vec2(r.max.x, r.min.y + 84.0) }, 0.0, dark, clear, up);
+            p.gradient(Rect { min: vec2(r.min.x, r.max.y - 120.0), max: r.max }, 0.0, clear, dark, up);
+        });
+    }
+
+    /// One drop that breathes with the voice, the name below it.
+    fn call_drop(&self, ui: &mut Ui, all: Rect, name: &str) {
+        let Some(c) = &self.line.now else { return };
+        let time = ui.ctx.time;
+        let mid = vec2(all.center().x, all.min.y + 146.0);
+        let faces: Vec<PersonId> = if c.who.is_empty() || c.group { Vec::new() } else { vec![c.who.clone()] };
+        let (color, letter, image) = match faces.first() {
+            Some(w) => {
+                let f = self.call_face(w);
+                (f.0, f.1, f.2)
+            }
+            None if !c.who.is_empty() => {
+                let f = self.call_face(&c.who);
+                (f.0, f.1, f.2)
+            }
+            None => (MILK, String::new(), None),
+        };
+        // Rings on the water while it rings.
+        if matches!(c.stage, Stage::Dials | Stage::Rings) {
+            for n in 0..3 {
+                let t = ((time - c.since) as f32 * 0.42 + n as f32 / 3.0).fract();
+                let d = 116.0 + 110.0 * t;
+                let ease = (t * 6.0).min(1.0) * (1.0 - t).powi(2);
+                ui.painter().stroke(Rect::from_center_size(mid, Vec2::splat(d)), Corner::Capsule, 2.0, Color::white(0.5 * ease));
+            }
+            ui.ctx.request_repaint();
+        }
+        halo(ui, mid, 116.0, c.breath[1], color);
+        face(ui, Rect::from_center_size(mid, Vec2::splat(116.0)), color, &letter, image, 1.0);
+        if c.who.is_empty() {
+            ui.painter().icon(mid, 46.0, Icon::Phone, INK);
+        }
+        let muted = c.guests.first().is_some_and(|g| g.muted) && !c.group;
+        if muted {
+            let at = mid + vec2(42.0, 42.0);
+            let mut p = ui.painter();
+            p.fill(Rect::from_center_size(at, Vec2::splat(30.0)), Corner::Capsule, DARK);
+            p.icon(at, 17.0, Icon::MicOff, Color::WHITE);
+        }
+        let w = all.width() - 48.0;
+        let a = fit(ui, name, &TextStyle::new(21.0).weight(Weight::Semibold), w);
+        let says = if muted && c.stage == Stage::Talks { format!("{}, muted", c.says(time)) } else { c.says(time) };
+        let b = ui.layout_text(&says, &TextStyle::new(14.0).wrap(w).align(TextAlign::Center));
+        let mut p = ui.painter();
+        p.text(vec2(all.center().x - a.size.x * 0.5, mid.y + 82.0), &a, Color::WHITE);
+        p.text(vec2(all.center().x - b.size.x * 0.5, mid.y + 113.0), &b, Color::white(0.8));
+    }
+
+    /// Everybody in a call of several people, each on a tile.
+    fn call_tiles(&self, ui: &mut Ui, area: Rect) {
+        let Some(c) = &self.line.now else { return };
+        let time = ui.ctx.time;
+        let own = c.me.is_some() as usize;
+        // Those who are there come first.
+        let mut order: Vec<usize> = (0..c.guests.len()).collect();
+        order.sort_by_key(|k| (!c.guests[*k].here, c.guests[*k].film.is_none()));
+        let tiles = grid((order.len() + own).min(16), area);
+        for (r, k) in tiles.iter().zip(order) {
+            let g = &c.guests[k];
+            let id = Id::new(("in call", &g.who));
+            // They glide to their new places.
+            let r = Rect::from_center_size(vec2(ui.ctx.animate(id.with("x"), r.center().x, Tuning::SMOOTH), ui.ctx.animate(id.with("y"), r.center().y, Tuning::SMOOTH)), r.size());
+            let (color, letter, image, name) = self.call_face(&g.who);
+            let seen = ui.ctx.animate_bool(id.with("here"), g.here, Tuning::SMOOTH) * 0.6 + 0.4;
+            self.call_tile(ui, r, &name, color, &letter, image, g.film, seen, if g.here { "" } else { "not joined yet" }, g.muted, g.hand);
+            if let Some((e, since)) = &g.cheer {
+                floats(ui, e, vec2(r.center().x, r.center().y), time - since);
+            }
+        }
+        if let (Some(film), Some(r)) = (c.me, tiles.get(c.guests.len().min(16 - own))) {
+            self.call_tile(ui, *r, "You", MILK, "", None, Some(film), 1.0, "", c.muted, c.hand);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn call_tile(&self, ui: &mut Ui, r: Rect, name: &str, color: Color, letter: &str, image: Option<ImageId>, film: Film, seen: f32, note: &str, muted: bool, hand: bool) {
+        let old = ui.opacity;
+        ui.opacity *= seen;
+        let text = if note.is_empty() { name.to_string() } else { format!("{name}, {note}") };
+        if let Some((i, (w, h))) = film {
+            let mut p = ui.painter();
+            p.image(r, 18.0, i, cover(w as f32 / h.max(1) as f32, r), Color::WHITE);
+            let m = p.add_mask(r, 18.0, false, Feather::default());
+            p.with_mask(m, |p| p.gradient(Rect { min: vec2(r.min.x, r.max.y - 46.0), max: r.max }, 0.0, Color::black(0.0), Color::black(0.55), vec2(0.0, 1.0)));
+            let l = fit(ui, &text, &TextStyle::new(12.5).weight(Weight::Semibold), r.width() - 24.0 - if muted { 22.0 } else { 0.0 });
+            ui.painter().text(vec2(r.min.x + 12.0, r.max.y - 25.0), &l, Color::WHITE);
+            if muted {
+                ui.painter().icon(vec2(r.max.x - 18.0, r.max.y - 17.0), 15.0, Icon::MicOff, Color::WHITE);
+            }
+        } else {
+            let d = (r.width() - 24.0).min(r.height() - 44.0).clamp(28.0, 104.0);
+            let at = vec2(r.center().x, r.center().y - 12.0);
+            face(ui, Rect::from_center_size(at, Vec2::splat(d)), color, letter, image, 1.0);
+            let l = fit(ui, &text, &TextStyle::new(12.5).weight(Weight::Semibold), r.width() - 8.0 - if muted { 20.0 } else { 0.0 });
+            let left = r.center().x - (l.size.x + if muted { 18.0 } else { 0.0 }) * 0.5;
+            let mut p = ui.painter();
+            p.text(vec2(left, at.y + d * 0.5 + 8.0), &l, Color::WHITE);
+            if muted {
+                p.icon(vec2(left + l.size.x + 11.0, at.y + d * 0.5 + 16.0), 14.0, Icon::MicOff, Color::WHITE);
+            }
+        }
+        let up = ui.ctx.animate_bool(Id::new(("hand up", name)), hand, Tuning::SNAP);
+        if up > 0.01 {
+            let at = if film.is_some() { r.min + Vec2::splat(22.0) } else { vec2(r.center().x + 34.0, r.center().y - 44.0) };
+            let mut p = ui.painter();
+            p.fill(Rect::from_center_size(at, Vec2::splat(30.0 * up)), Corner::Capsule, MILK);
+            p.icon(at, 17.0 * up, Icon::Hand, INK);
+        }
+        ui.opacity = old;
+        if let Some(n) = ui.access(Id::new(("tile", name)), Role::Label, r) {
+            n.label(format!("{text}{}{}", if muted { ", muted" } else { "" }, if hand { ", hand raised" } else { "" }));
+        }
+    }
+
+    /// Whoever waits outside, one after the other.
+    fn call_door(&self, ui: &mut Ui, at: Vec2, room: f32, act: &mut Act) {
+        let Some(c) = &self.line.now else { return };
+        let Some(who) = c.waiting.first().filter(|_| c.lead) else { return };
+        let name = self.title_of(who);
+        let r = Rect::from_center_size(at, vec2(room.min(340.0), 44.0));
+        ui.painter().fill(r, Corner::Capsule, DOOR);
+        let l = fit(ui, &format!("{name} wants to join"), &TextStyle::new(13.0), r.width() - 106.0);
+        ui.painter().text(vec2(r.min.x + 18.0, r.center().y - l.size.y * 0.5), &l, Color::WHITE);
+        if tap(ui, Id::new("not in"), vec2(r.max.x - 62.0, r.center().y), 34.0, Icon::Close, &format!("Decline {name}"), Color::white(0.16), Color::WHITE) {
+            *act = Act::Let(who.clone(), false);
+        }
+        if tap(ui, Id::new("let in"), vec2(r.max.x - 23.0, r.center().y), 34.0, Icon::Check, &format!("Let {name} join"), MILK, INK) {
+            *act = Act::Let(who.clone(), true);
+        }
+    }
+
+    fn call_buttons(&self, ui: &mut Ui, mid: Vec2, act: &mut Act) {
+        let Some(c) = &self.line.now else { return };
+        let plate = |on: bool| if on { (MILK, INK) } else { (Color::white(0.18), Color::WHITE) };
+        let mut all = vec![
+            (if c.muted { Icon::MicOff } else { Icon::Mic }, if c.muted { "Unmute yourself" } else { "Mute yourself" }, plate(c.muted), Act::Mute),
+            (if c.camera { Icon::Video } else { Icon::VideoOff }, if c.camera { "Turn camera off" } else { "Turn camera on" }, plate(c.camera), Act::Camera),
+        ];
+        if c.stage == Stage::Talks {
+            if c.group {
+                all.push((Icon::Hand, if c.hand { "Lower hand" } else { "Raise hand" }, plate(c.hand), Act::Hand));
+                all.push((Icon::Smile, "Send an emoji", plate(self.line.cheers), Act::Cheers));
+            }
+            all.push((Icon::Plus, "People in this call", plate(false), Act::People));
+        }
+        all.push((Icon::Hang, "Hang up", (RED, Color::WHITE), Act::End));
+        let step = 60.0;
+        let left = mid.x - step * (all.len() - 1) as f32 * 0.5;
+        for (k, (icon, name, (back, ink), what)) in all.into_iter().enumerate() {
+            let id = Id::new(("call", name.len(), k));
+            let x = ui.ctx.animate(Id::new(("call at", std::mem::discriminant(&what))), left + step * k as f32 - mid.x, Tuning::SMOOTH);
+            if tap(ui, id, vec2(mid.x + x, mid.y), 48.0, icon, name, back, ink) {
+                *act = what;
+            }
+        }
+        let t = ui.ctx.animate_bool(Id::new("cheers"), self.line.cheers, Tuning::new(0.3, 0.8));
+        if t > 0.01 {
+            let r = Rect::from_center_size(vec2(mid.x, mid.y - 56.0), vec2(292.0, 50.0) * (0.7 + 0.3 * t));
+            let old = ui.opacity;
+            ui.opacity *= t.min(1.0);
+            ui.painter().fill(r, Corner::Capsule, Color::black(0.55));
+            for (n, e) in CHEERS.into_iter().enumerate() {
+                let at = vec2(r.min.x + 28.0 + (r.width() - 56.0) / 5.0 * n as f32, r.center().y);
+                let id = Id::new(("cheer", n));
+                let hit = Rect::from_center_size(at, Vec2::splat(42.0));
+                let p = ui.interact(id, hit, Sense::Click);
+                ui.ctx.focusable(id);
+                if let Some(a) = ui.access(id, Role::Button, hit) {
+                    a.label(format!("Send {e}"));
+                }
+                if p.hovered {
+                    ui.ctx.cursor = Cursor::Pointer;
+                }
+                let up = ui.ctx.animate_bool(id.with("up"), p.hovered, Tuning::SNAP);
+                let l = ui.layout_text(e, &TextStyle::new(40.0));
+                ui.painter().text_centered(hit, &l, Color::WHITE, (24.0 + 7.0 * up) / 40.0);
+                if p.clicked && self.line.cheers {
+                    *act = Act::Cheer(e);
+                }
+            }
+            ui.opacity = old;
+        }
+    }
+
+    /// Small at the top: who, how long, mute and hang up.
+    fn call_small(&mut self, ctx: &mut Context, shell: &mut Shell, spot: Rect, on: bool, act: &mut Act) {
+        let tuning = if on { Tuning::new(0.44, 0.82) } else { Tuning::new(0.22, 1.0) };
+        if self.line.t.step(on as u8 as f32, ctx.tuning(tuning), ctx.dt * shell.pace) {
+            ctx.request_repaint();
+        }
+        let t = self.line.t.value;
+        if t < 0.004 {
+            return;
+        }
+        let Some(c) = &self.line.now else { return };
+        let wide = lerp(SMALL.y, SMALL.x, smoothstep(0.2, 1.0, t) + (t - 1.0).max(0.0));
+        let r = Rect::from_center_size(vec2(spot.center().x, lerp(spot.center().y - 90.0, spot.center().y, t)), vec2(wide, SMALL.y));
+        let id = Id::new("small call");
+        let layer = ctx.layer(id, Order::Window);
+        let mut m = shell.tune.control();
+        m.blur += 5.0;
+        let mut g = Glass::new(r, Corner::Capsule, m).presence(smoothstep(0.0, 0.3, t));
+        g.shapes[0].tint = Some(DARK.alpha(0.72));
+        ctx.prepare_glass(id, &mut g, false);
+        ctx.painter(layer, Rect::EVERYTHING).glass(&g);
+        let mut ui = Ui::new(ctx, layer, id.with("ui"), r);
+        ui.surface = Surface::Glass { dark: 1.0 };
+        ui.clip = r.shrink(1.0);
+        ui.enabled = on;
+        let hit = ui.interact(id.with("larger"), r, Sense::Click);
+        ui.ctx.focusable(id.with("larger"));
+        if let Some(n) = ui.access(id.with("larger"), Role::Button, r) {
+            n.label("Make the call large");
+        }
+        if hit.hovered {
+            ui.ctx.cursor = Cursor::Pointer;
+        }
+        if hit.clicked {
+            *act = Act::Large;
+        }
+        let (color, letter, image, name) = self.call_face(&c.who);
+        // Nobody is shown while the app is locked.
+        let hide = self.lock.on;
+        let name = if hide { "Call".into() } else if c.who.is_empty() { c.name.clone() } else { name };
+        let f = Rect::from_center_size(vec2(r.min.x + 31.0, r.center().y), Vec2::splat(44.0));
+        halo(&mut ui, f.center(), 44.0, c.breath[1] * 0.6, color);
+        match c.guests.iter().find_map(|g| g.film).filter(|_| !hide) {
+            Some((i, (w, h))) => ui.painter().image(f, Corner::Capsule, i, cover(w as f32 / h.max(1) as f32, f), Color::WHITE),
+            None if hide || c.who.is_empty() => {
+                ui.painter().fill(f, Corner::Capsule, MILK);
+                ui.painter().icon(f.center(), 20.0, Icon::Phone, INK);
+            }
+            None => face(&mut ui, f, color, &letter, image, 1.0),
+        }
+        ui.opacity = smoothstep(0.55, 1.0, t);
+        let room = r.width() - 66.0 - 104.0;
+        let a = fit(&mut ui, &name, &TextStyle::new(14.5).weight(Weight::Semibold), room);
+        let says = c.says(ui.ctx.time);
+        let b = fit(&mut ui, &says, &TextStyle::new(12.5), room);
+        let mut p = ui.painter();
+        p.text(vec2(f.max.x + 12.0, r.center().y - 18.0), &a, Color::WHITE);
+        p.text(vec2(f.max.x + 12.0, r.center().y + 2.0), &b, Color::white(0.78));
+        let at = vec2(r.max.x - 31.0, r.center().y);
+        if tap(&mut ui, id.with("end"), at, 40.0, Icon::Hang, "Hang up", RED, Color::WHITE) {
+            *act = Act::End;
+        }
+        let (back, ink) = if c.muted { (MILK, INK) } else { (Color::white(0.16), Color::WHITE) };
+        if tap(&mut ui, id.with("mute"), at - vec2(47.0, 0.0), 40.0, if c.muted { Icon::MicOff } else { Icon::Mic }, if c.muted { "Unmute yourself" } else { "Mute yourself" }, back, ink) {
+            *act = Act::Mute;
+        }
+    }
+
+    // ----- pages -----
+
+    /// Whom to call: some people, or everybody at an address.
+    pub(super) fn dial_page(&mut self, ui: &mut Ui, shell: &mut Shell) {
+        let count = self.sheets.picks.len();
+        let home = Rect::from_center_size(ui.max_rect.center(), Vec2::splat(44.0));
+        let mut call = None;
+        let words = match count {
+            0 => "Choose who to call".to_string(),
+            1 => "Call".into(),
+            n => format!("Call {n} people"),
+        };
+        if form::main(ui, &words, (1..=MOST).contains(&count)) {
+            call = Some(false);
+        }
+        if (1..=MOST).contains(&count) && form::other(ui, "Call with video") {
+            call = Some(true);
+        }
+        if let Some(video) = call {
+            let who = std::mem::take(&mut self.sheets.picks);
+            self.sheets.go = Some(Go::Close);
+            let one = if who.len() == 1 { who[0].clone() } else { String::new() };
+            self.call_begin(ui.ctx, shell, self.office.now, Dial::People(who.clone()), one, who.len() > 1, who, video, home);
+            return;
+        }
+        if count > MOST {
+            form::words(ui, &format!("At most {MOST} people can be called at once."));
+        }
+        self.choose_people(ui, &[]);
+        form::head(ui, "Call link");
+        for (video, name, about) in [(false, "Create a call link", "Anyone with the link can join"), (true, "Create a video call link", "")] {
+            if form::row(ui, Id::new(("address", video)), form::Pic::Icon(if video { Icon::Video } else { Icon::Link }), name, about, form::End::No).clicked {
+                self.line.wants = Some(video);
+                if self.made_up {
+                    self.call_address(ui.ctx, shell, Ok(format!("https://call.whatsapp.com/{}/MadeUpMadeUpMadeUp", if video { "video" } else { "voice" })));
+                } else {
+                    self.ask(Ask::CallAddress { video });
+                }
+            }
+        }
+        let mut no = false;
+        form::line(ui, "call address", &mut self.sheets.text, "https://call.whatsapp.com/…", &mut no);
+        if !self.sheets.text.trim().is_empty() && form::main(ui, "Join this call", true) {
+            let text = self.sheets.text.clone();
+            match call_in(&text) {
+                Some((video, url)) => {
+                    self.sheets.go = Some(Go::Close);
+                    self.call_begin(ui.ctx, shell, self.office.now, Dial::Address(url), String::new(), true, Vec::new(), video, home);
+                }
+                None => self.sheets.wrong = "That isn't a call link".into(),
+            }
+        }
+    }
+
+    pub(super) fn call_address(&mut self, ctx: &mut Context, shell: &mut Shell, made: Result<String, String>) {
+        let Some(_) = self.line.wants.take() else { return };
+        match made {
+            Ok(url) => {
+                shell.say("Link copied. Send it to the people who should join.");
+                self.sheets.text = url.clone();
+                ctx.copy_text(url);
+            }
+            Err(e) => shell.say(e),
+        }
+    }
+
+    /// Who is in the call, and who else should be.
+    pub(super) fn bring_page(&mut self, ui: &mut Ui, shell: &mut Shell) {
+        let Some(c) = &self.line.now else {
+            self.sheets.go = Some(Go::Close);
+            return;
+        };
+        let (address, lead, mut shut) = (c.address.clone(), c.lead, c.shut);
+        let mut in_it: Vec<(PersonId, bool)> = c.guests.iter().map(|g| (g.who.clone(), g.here)).collect();
+        in_it.sort_by_key(|g| !g.1);
+        if !address.is_empty() && form::row(ui, Id::new("copy call"), form::Pic::Icon(Icon::Link), "Copy link", "Anyone with the link can join", form::End::No).clicked {
+            ui.ctx.copy_text(address);
+            shell.say("Link copied");
+        }
+        if lead && form::switch(ui, &mut shut, "Waiting room", "You approve everyone who joins") {
+            self.call_do(CallDo::Door(shut));
+        }
+        let mut again = None;
+        for (who, here) in &in_it {
+            let r = self.face_row(ui, Id::new(("guest", who)), who, if *here { "In the call" } else { "Not in the call" }, if *here { form::End::No } else { form::End::Word("            ") });
+            if !here && form::beside(ui, Id::new(("ring again", who)), r.rect, 0, Icon::Phone, &format!("Ring {} again", self.title_of(who))) {
+                again = Some(who.clone());
+            }
+        }
+        if let Some(who) = again {
+            shell.say(format!("Ringing {}", self.title_of(&who)));
+            self.call_do(CallDo::Invite(who));
+        }
+        form::head(ui, "Someone else");
+        let count = self.sheets.picks.len();
+        if form::main(ui, if count > 1 { "Ask them to join" } else { "Ask to join" }, count > 0 && in_it.len() + count <= MOST) {
+            for who in std::mem::take(&mut self.sheets.picks) {
+                if self.made_up
+                    && let Some(c) = &mut self.line.now
+                {
+                    c.group = true;
+                    c.guest(&who).here = false;
+                }
+                self.call_do(CallDo::Invite(who));
+            }
+            self.sheets.go = Some(Go::Close);
+            return;
+        }
+        let not: Vec<PersonId> = in_it.into_iter().map(|g| g.0).collect();
+        self.choose_people(ui, &not);
+    }
+}
+
+/// Whether this is the address of a call: with video or not, and the address
+/// alone.
+pub fn call_in(text: &str) -> Option<(bool, String)> {
+    for (part, video) in [("call.whatsapp.com/video/", true), ("call.whatsapp.com/voice/", false), ("call.whatsapp.com/audio/", false)] {
+        if let Some(code) = super::about::code_in(text, part) {
+            return Some((video, format!("https://{part}{code}")));
+        }
+    }
+    None
+}
+
+/// A round face with a letter or a picture.
+fn face(ui: &mut Ui, r: Rect, color: Color, letter: &str, image: Option<ImageId>, seen: f32) {
+    let l = ui.layout_text(letter, &TextStyle::new(40.0).weight(Weight::Semibold));
+    let mut p = ui.painter();
+    p.opacity *= seen;
+    match image {
+        Some(i) => p.image(r, Corner::Capsule, i, rect(0.0, 0.0, 1.0, 1.0), Color::WHITE),
+        None => {
+            p.fill(r, Corner::Capsule, color);
+            p.text_centered(r, &l, INK, r.width() * 0.4 / 40.0);
+        }
+    }
+}
+
+/// What a voice does to the water around a drop.
+fn halo(ui: &mut Ui, at: Vec2, d: f32, loud: f32, color: Color) {
+    if loud < 0.02 {
+        return;
+    }
+    let t = ui.ctx.time as f32;
+    for (grow, seen, turn) in [(0.62, 0.16, 0.0), (0.34, 0.26, 2.0)] {
+        // Never quite still, as water.
+        let sway = 1.0 + 0.04 * (t * 3.1 + turn).sin();
+        let s = d * (1.0 + grow * loud * sway);
+        ui.painter().fill(Rect::from_center_size(at, Vec2::splat(s)), Corner::Capsule, color.alpha(seen));
+    }
+}
+
+/// An emoji that rises and fades.
+fn floats(ui: &mut Ui, e: &str, from: Vec2, t: f64) {
+    let t = (t / FLOATS) as f32;
+    if !(0.0..1.0).contains(&t) {
+        return;
+    }
+    let l = ui.layout_text(e, &TextStyle::new(40.0));
+    let up = 1.0 - (1.0 - t).powi(3);
+    let at = from + vec2(9.0 * (t * TAU * 1.2).sin(), -70.0 * up);
+    let size = 38.0 * smoothstep(0.0, 0.08, t);
+    let mut p = ui.painter();
+    p.opacity *= 1.0 - smoothstep(0.65, 1.0, t);
+    p.text_centered(Rect::from_center_size(at, Vec2::splat(size)), &l, Color::WHITE, size / 40.0);
+    ui.ctx.request_repaint();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tiles_fill_the_sheet_and_never_overlap() {
+        let area = rect(0.0, 0.0, 560.0, 380.0);
+        for n in 1..=16 {
+            let all = grid(n, area);
+            assert_eq!(all.len(), n);
+            for (k, a) in all.iter().enumerate() {
+                assert!(area.expand(0.5).contains(a.min) && area.expand(0.5).contains(a.max), "{n}: {a:?}");
+                assert!(a.width() > 80.0 && a.height() > 80.0, "{n}: {a:?}");
+                for b in &all[k + 1..] {
+                    assert!(a.max.x <= b.min.x + 0.5 || b.max.x <= a.min.x + 0.5 || a.max.y <= b.min.y + 0.5, "{n}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn addresses_of_calls() {
+        assert_eq!(call_in(" https://call.whatsapp.com/voice/AbCdEfGh123456?x=1 "), Some((false, "https://call.whatsapp.com/voice/AbCdEfGh123456".into())));
+        assert_eq!(call_in("call.whatsapp.com/video/AbCdEfGh123456").map(|c| c.0), Some(true));
+        assert_eq!(call_in("https://chat.whatsapp.com/AbCdEfGh123456"), None);
+    }
+}

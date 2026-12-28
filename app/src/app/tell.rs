@@ -1,0 +1,338 @@
+//! What Windows shows: messages beside the clock, the number on the button in
+//! the taskbar, and the icon while the window is closed.
+
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::Arc;
+
+use glass_kit::prelude::*;
+use glass_kit::{tray, win};
+
+use super::{Pools, talk};
+use crate::model::{Kind, Message, PersonId, STATUS, is_channel};
+use super::sheets::Page;
+use crate::notify::{self, Rules};
+
+/// Older ones came while this PC was off. They are not told one by one.
+const NEW: i64 = 10 * 60_000;
+
+/// What was done with a message of Windows: the account, the chat, and what.
+type Done = (String, PersonId, tray::Heard);
+
+pub struct Teller {
+    pub rules: Rules,
+    /// Closing the window only hides it.
+    pub stay: bool,
+    jobs: Jobs<Done>,
+    told: HashSet<String>,
+    /// What came in one chat and was not read is one message of Windows.
+    burst: notify::Burst,
+    badge: u32,
+    ready: bool,
+    quit: Arc<AtomicBool>,
+    hidden: bool,
+    /// Clicked in a message of Windows: the account and the chat.
+    go: Option<(String, PersonId)>,
+}
+
+impl Teller {
+    pub fn new(ctx: &Context, shell: &Shell) -> Self {
+        let read = |name: &str| shell.settings.read(&format!("tell {name}")).unwrap_or(true);
+        let rules = Rules { messages: read("messages"), groups: read("groups"), preview: read("preview"), sound: read("sound"), reactions: read("reactions"), status: shell.settings.read("tell status").unwrap_or(false), calls: read("calls") };
+        Self {
+            rules,
+            stay: read("stay"),
+            jobs: Jobs::new(ctx),
+            told: HashSet::new(),
+            burst: notify::Burst::new(),
+            badge: 0,
+            ready: false,
+            quit: Arc::default(),
+            hidden: false,
+            go: None,
+        }
+    }
+}
+
+impl Pools {
+    /// Once, when the window is there.
+    fn tray_ready(&mut self, ctx: &Context, shell: &Shell) {
+        if std::mem::replace(&mut self.teller.ready, true) || shell.testing || self.made_up {
+            return;
+        }
+        let icon = shell.folder.join("icon.png");
+        std::thread::spawn(move || {
+            let _ = std::fs::write(&icon, include_bytes!("../../art/icon.png"));
+            let _ = tray::register("WA Glass", Some(&icon));
+        });
+        let (window, quit, waker) = (shell.window, self.teller.quit.clone(), ctx.waker());
+        tray::menu(&[(1, "Open WA Glass"), (0, ""), (2, "Quit")], move |n| {
+            if n == 2 {
+                quit.store(true, SeqCst);
+            }
+            win::show(window);
+            if let Some(w) = &waker {
+                w.wake();
+            }
+        });
+        if std::env::args().any(|a| a == "--hidden") {
+            self.go_into_tray(shell);
+        }
+    }
+
+    fn go_into_tray(&mut self, shell: &Shell) {
+        let window = shell.window;
+        self.teller.hidden = true;
+        win::hide(window);
+        tray::show("WA Glass", move || win::show(window));
+    }
+
+    /// The window is being closed. Returns whether the app ends.
+    pub(super) fn ends(&mut self, shell: &mut Shell) -> bool {
+        if shell.testing || self.made_up || !self.teller.stay || self.teller.quit.load(SeqCst) || self.office.all.is_empty() {
+            tray::hide();
+            return true;
+        }
+        self.delete_now();
+        self.go_into_tray(shell);
+        if shell.settings.read::<bool>("said tray") != Some(true) {
+            shell.settings.set("said tray", true);
+            let window = shell.window;
+            let note = tray::Note { title: "WA Glass is still running".into(), text: "You still get messages. Click the tray icon to open it, right-click to quit.".into(), group: "app".into(), silent: true, ..Default::default() };
+            std::thread::spawn(move || {
+                let _ = tray::notify(&note, move |_| win::show(window));
+            });
+        }
+        false
+    }
+
+    /// Every frame: what was done with messages of Windows, and the number.
+    pub(super) fn tell_on(&mut self, ctx: &mut Context, shell: &mut Shell) {
+        self.tray_ready(ctx, shell);
+        if self.teller.quit.load(SeqCst) {
+            ctx.host_commands.push(HostCommand::Close);
+            return;
+        }
+        if self.teller.hidden && win::visible(shell.window) {
+            self.teller.hidden = false;
+            tray::hide();
+        }
+        if let Some((key, chat)) = self.teller.go.clone()
+            && self.office.going.is_none()
+        {
+            if key != self.office.key() {
+                if self.office.all.iter().any(|a| a.info.key == key) {
+                    self.switch(ctx, shell, &key);
+                } else {
+                    self.teller.go = None;
+                }
+            } else if chat == STATUS {
+                self.teller.go = None;
+                self.page_open(Page::Updates, super::accounts::button(shell.sheet_at));
+                ctx.request_repaint();
+            } else if self.chat_of(&chat).is_some_and(|k| self.secret(k)) {
+                // Only the password leads to a locked one.
+                self.teller.go = None;
+                self.page_open(Page::Locked, super::accounts::button(shell.sheet_at));
+                ctx.request_repaint();
+            } else if let Some(k) = self.chat_of(&chat) {
+                self.teller.go = None;
+                self.open(ctx, shell, k);
+                self.write = Some(k);
+                ctx.request_repaint();
+            } else if !self.chats.is_empty() {
+                self.teller.go = None;
+            }
+        }
+        self.count_badge(shell);
+    }
+
+    /// What was done with messages of Windows. Also runs while the window is
+    /// hidden.
+    pub(super) fn tell_done(&mut self, shell: &mut Shell) {
+        for (key, chat, what) in self.teller.jobs.done() {
+            match what {
+                tray::Heard::Opened => {
+                    win::show(shell.window);
+                    self.teller.go = Some((key, chat)).filter(|g| !g.1.is_empty());
+                }
+                tray::Heard::Reply(text) => self.answer_from_outside(&key, &chat, &text),
+            }
+        }
+        self.count_badge(shell);
+    }
+
+    /// Somebody calls in one of the accounts, or stopped.
+    pub(super) fn tell_call(&mut self, shell: &Shell, n: usize, who: &str, video: bool, on: bool) {
+        if shell.testing || self.made_up || !self.teller.rules.calls {
+            return;
+        }
+        if !on {
+            std::thread::spawn(|| tray::withdraw("a call"));
+            return;
+        }
+        let name = if n == self.office.now { self.title_of(who) } else { "Someone".into() };
+        let title = format!("{name} {}", if video { "calls with video" } else { "is calling" });
+        // Behind the password nobody sees who it is.
+        let (title, text) = if self.lock.on { ("Someone is calling".to_string(), "Unlock WA Glass to answer") } else { (title, "Click here to answer") };
+        let note = tray::Note { title, text: text.into(), group: "a call".into(), silent: !self.teller.rules.sound, ..Default::default() };
+        let (tell, key) = (self.teller.jobs.tell(), self.office.all[n].info.key.clone());
+        std::thread::spawn(move || {
+            let _ = tray::notify(&note, move |what| {
+                tell.send((key.clone(), String::new(), what));
+            });
+        });
+    }
+
+    fn count_badge(&mut self, shell: &Shell) {
+        let count = self.accounts().iter().map(|a| a.unread).sum::<u32>() + self.held_new();
+        if count != self.teller.badge && !shell.testing && !self.made_up {
+            self.teller.badge = count;
+            tray::badge(shell.window, count);
+        }
+    }
+
+    /// A message came in for one of the accounts.
+    pub(super) fn tell(&mut self, shell: &Shell, n: usize, m: &Message) {
+        let now = talk::now();
+        if shell.testing || self.made_up || m.own || m.edited || matches!(m.kind, Kind::Deleted | Kind::Note) || now - m.time > NEW || !self.teller.told.insert(m.id.clone()) {
+            return;
+        }
+        if m.chat == STATUS {
+            return self.tell_status(shell, n, m);
+        }
+        let here = n == self.office.now;
+        let several = self.office.all.len() > 1;
+        let a = &self.office.all[n];
+        let account = if a.info.name.is_empty() { "other account" } else { &a.info.name };
+        let k = if here { self.chat_of(&m.chat) } else { None };
+        let front = win::visible(shell.window) && win::in_front(shell.window);
+        let name = match k {
+            Some(k) => self.chats[k].name.clone(),
+            None if here => talk::name_of(&m.chat, &self.people),
+            // Its names are not in the window.
+            None => "New message".into(),
+        };
+        let from = if here { talk::name_of(&m.sender, &self.people) } else { String::new() };
+        let text = m.brief();
+        let heard = notify::Heard {
+            chat: &m.chat,
+            group: m.chat.ends_with("@g.us"),
+            name: &name,
+            from: &from,
+            text: &text,
+            account: several.then_some(account),
+            muted_until: k.map_or(0, |k| self.chats[k].row.muted),
+            now,
+            reading: front && k.is_some_and(|k| self.flow.wide[k] > 0.0),
+        };
+        let Some((mut title, mut text)) = notify::words(&self.teller.rules, &heard) else { return };
+        // Behind the password nobody reads along.
+        let hidden = self.lock.on || k.is_some_and(|k| self.secret(k));
+        if hidden {
+            (title, text) = ("WA Glass".into(), "New message".into());
+        } else if here && self.teller.rules.preview {
+            // Windows shows one message for each chat: the last few lines are on
+            // it, not only the newest one.
+            let key = format!("{} {}", a.info.key, m.chat);
+            self.teller.burst.add(&key, &text);
+            text = self.teller.burst.lines(&key).join("\n");
+            let more = self.teller.burst.more(&key);
+            if more > 0 {
+                title = format!("{title}, {} new", self.teller.burst.lines(&key).len() as u32 + more);
+            }
+        }
+        // What is known of a chat of another account is only on the disk.
+        let store = if here { None } else { a.store.clone() };
+        let image = if heard.group || hidden { None } else { self.people.get(&m.chat).filter(|_| here).and_then(|p| p.face.clone()) };
+        let note = tray::Note { title, text, group: format!("{} {}", a.info.key, m.chat), image, reply: (!hidden && !is_channel(&m.chat)).then(|| "Reply".into()), silent: !self.teller.rules.sound };
+        let (tell, key, chat) = (self.teller.jobs.tell(), a.info.key.clone(), m.chat.clone());
+        std::thread::spawn(move || {
+            let mut note = note;
+            if let Some(row) = store.and_then(|s| s.chat(&chat).ok().flatten()) {
+                if row.muted > now {
+                    return;
+                }
+                if row.locked {
+                    (note.title, note.text, note.image, note.reply) = ("WA Glass".into(), "New message".into(), None, None);
+                }
+            }
+            let _ = tray::notify(&note, move |what| {
+                tell.send((key.clone(), chat.clone(), what));
+            });
+        });
+    }
+
+    fn tell_status(&self, shell: &Shell, n: usize, m: &Message) {
+        let here = n == self.office.now;
+        if here && self.sheets.hushed.contains(&m.sender) {
+            return;
+        }
+        let name = if here && !self.lock.on { talk::name_of(&m.sender, &self.people) } else { "Someone".into() };
+        let brief = if self.lock.on { String::new() } else { m.brief() };
+        if let Some((title, text)) = notify::status(&self.teller.rules, &name, &brief) {
+            self.tell_note(shell, n, STATUS, title, text);
+        }
+    }
+
+    /// Somebody put an emoji on one of your messages.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn tell_reaction(&mut self, shell: &Shell, n: usize, chat: &str, who: &str, emoji: &str, to: &str, time: i64) {
+        let now = talk::now();
+        if shell.testing || self.made_up || now - time > NEW {
+            return;
+        }
+        let here = n == self.office.now;
+        let k = if here { self.chat_of(chat) } else { None };
+        let hidden = self.lock.on || k.is_some_and(|k| self.secret(k));
+        let front = win::visible(shell.window) && win::in_front(shell.window);
+        let name = if here && !hidden { self.title_of(chat) } else { "New reaction".into() };
+        let from = if here && !hidden { talk::name_of(who, &self.people) } else { String::new() };
+        let heard = notify::Heard {
+            chat,
+            group: chat.ends_with("@g.us"),
+            name: &name,
+            from: &from,
+            text: if hidden { "" } else { to },
+            account: None,
+            muted_until: k.map_or(0, |k| self.chats[k].row.muted),
+            now,
+            reading: front && k.is_some_and(|k| self.flow.wide[k] > 0.0),
+        };
+        if let Some((title, text)) = notify::reaction(&self.teller.rules, &heard, emoji) {
+            self.tell_note(shell, n, chat, title, text);
+        }
+    }
+
+    /// Without a field for an answer.
+    fn tell_note(&self, _shell: &Shell, n: usize, chat: &str, title: String, text: String) {
+        let key = self.office.all[n].info.key.clone();
+        let note = tray::Note { title, text, group: format!("{key} {chat}"), silent: !self.teller.rules.sound, ..Default::default() };
+        let (tell, chat) = (self.teller.jobs.tell(), chat.to_string());
+        // What is known of a chat of another account is only on the disk.
+        let store = if n == self.office.now { None } else { self.office.all[n].store.clone() };
+        std::thread::spawn(move || {
+            let mut note = note;
+            if let Some(row) = store.and_then(|s| s.chat(&chat).ok().flatten()) {
+                if row.muted > talk::now() {
+                    return;
+                }
+                if row.locked {
+                    (note.title, note.text) = ("WA Glass".into(), "New reaction".into());
+                }
+            }
+            let _ = tray::notify(&note, move |what| {
+                tell.send((key.clone(), chat.clone(), what));
+            });
+        });
+    }
+
+    /// The messages of this chat were read: Windows shows them no more.
+    pub(super) fn told_enough(&mut self, chat: &str) {
+        if !self.made_up {
+            let group = format!("{} {chat}", self.office.key());
+            self.teller.burst.read(&group);
+            std::thread::spawn(move || tray::withdraw(&group));
+        }
+    }
+}

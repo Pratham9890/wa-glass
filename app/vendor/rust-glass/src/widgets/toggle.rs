@@ -1,0 +1,132 @@
+//! Switch.
+
+use crate::accessibility::{Action, Role};
+use crate::animation::Tuning;
+use crate::color::Color;
+use crate::context::{Cursor, Response, Sense};
+use crate::geometry::{Rect, lerp, smoothstep, vec2};
+use crate::input::Key;
+use crate::material::Corner;
+use crate::paint::Liquid;
+use crate::text::TextStyle;
+use crate::ui::{Ui, Widget};
+use crate::widgets::thumb::{drag_target, load_thumb, store_thumb, thumb_rect};
+
+/// On and off: a drop in a clear track. Switched on it runs over and fills
+/// the track.
+pub struct Toggle<'a> {
+    on: &'a mut bool,
+    label: &'a str,
+    tint: Option<Color>,
+    scale: f32,
+}
+
+impl<'a> Toggle<'a> {
+    /// Creates a switch for `on`.
+    pub fn new(on: &'a mut bool) -> Self {
+        Self { on, label: "", tint: None, scale: 1.0 }
+    }
+    /// Shows `label` before the switch. In a vertical layout the row then
+    /// takes the full width, with the switch at the end.
+    pub fn label(mut self, label: &'a str) -> Self {
+        self.label = label;
+        self
+    }
+    /// Sets the color of the liquid. The default is the color of thumbs.
+    pub fn tint(mut self, color: Color) -> Self {
+        self.tint = Some(color);
+        self
+    }
+    /// Scales the switch.
+    pub fn scale(mut self, scale: f32) -> Self {
+        self.scale = scale;
+        self
+    }
+}
+
+impl Widget for Toggle<'_> {
+    fn ui(self, ui: &mut Ui) -> Response {
+        let k = self.scale;
+        let size = vec2(50.0, 27.0) * k;
+        let rest = vec2(17.0, 17.0) * k;
+        let lifted = vec2(20.0, 20.0) * k;
+        let st = TextStyle::new(ui.ctx.theme.body_size);
+        let text = (!self.label.is_empty()).then(|| ui.layout_text(self.label, &st));
+        let fill_row = text.is_some() && !ui.is_horizontal();
+        let tw = text.as_ref().map_or(0.0, |t| t.size.x + 12.0);
+        let total = if fill_row { ui.available_width() } else { size.x + tw };
+        let rect = ui.allocate(vec2(total, size.y + 4.0));
+        let id = ui.next_id();
+        let track = Rect::from_min_size(vec2(rect.max.x - size.x, rect.center().y - size.y * 0.5), size)
+            .snap(ui.ctx.pixels_per_point);
+        let mut r = ui.interact(id, rect, Sense::Drag);
+        ui.ctx.focusable(id);
+        if r.hovered {
+            ui.ctx.cursor = Cursor::Pointer;
+        }
+        let pad = 5.0 * k;
+        let ox = track.min.x;
+        let x0 = pad + rest.x * 0.5;
+        let x1 = track.width() - pad - rest.x * 0.5;
+        let mut d = load_thumb(ui.ctx, id);
+        let before = *self.on;
+        let dragged = drag_target(ui.ctx, id, &r, ox, d.pos.value, x0, x1, 5.0 * k);
+        let mid = (x0 + x1) * 0.5;
+        if r.released {
+            let moved = r.pointer.is_some_and(|p| (p.x - ui.ctx.input.press_origin.x).abs() > 4.0);
+            *self.on = if moved { d.pos.value > mid } else { !before };
+        }
+        if (r.focused && (ui.ctx.input.take_key(Key::Space) || ui.ctx.input.take_key(Key::Enter)))
+            || ui.ctx.access_requested(id, &Action::Click)
+        {
+            *self.on = !*self.on;
+        }
+        if let Some(n) = ui.access(id, Role::Switch, rect) {
+            n.label(self.label).toggled(*self.on);
+        }
+        r.changed = before != *self.on;
+        let home = if *self.on { x1 } else { x0 };
+        // Without a drag a press only lifts the thumb where it is.
+        let moved = r.pointer.is_some_and(|p| (p.x - ui.ctx.input.press_origin.x).abs() > 3.0);
+        let target = dragged.filter(|_| moved).unwrap_or(home);
+        if r.changed && d.lift.value < 0.3 {
+            d.lift.value = 0.31;
+        }
+        let follow =
+            if dragged.is_some() && moved { Tuning::new(0.14, 0.9) } else { Tuning::new(0.32, 0.80) };
+        let f = d.step(ui.ctx, target, follow, r.held, rest, lifted);
+        store_thumb(ui.ctx, id, d);
+
+        let t = ((d.pos.value - x0) / (x1 - x0)).clamp(0.0, 1.0);
+        let off = ui.surface.fill_color();
+        let milk = self.tint.unwrap_or(ui.surface.thumb_color());
+        let thumb = thumb_rect(ui.ctx, vec2(ox + d.pos.value, track.center().y), &f);
+        // What it leaves behind: a thread at first, then as high as the track.
+        let high = lerp(2.0 * k, track.height() - 6.0 * k, smoothstep(0.35, 1.0, t));
+        let grown = smoothstep(0.55, 1.0, t) * (track.height() - 6.0 * k - rest.y);
+        let drop = Rect::from_center_size(thumb.center(), thumb.size() + vec2(grown, grown));
+        let edge = lerp(x0, 3.0 * k + high * 0.5, smoothstep(0.35, 1.0, t)) - high * 0.5;
+        let tail = Rect {
+            min: vec2(ox + edge, track.center().y - high * 0.5),
+            max: vec2(lerp(drop.center().x, drop.max.x, smoothstep(0.35, 1.0, t)), track.center().y + high * 0.5),
+        };
+        let tail = if t > 0.02 { tail } else { Rect::ZERO };
+        let tc = ui.surface.text_color();
+        let mut p = ui.painter();
+        if let Some(l) = &text {
+            p.text(vec2(rect.min.x, rect.center().y - l.size.y * 0.5), l, tc);
+        }
+        p.fill(track, Corner::Capsule, off);
+        p.stroke(track, Corner::Capsule, 1.0, Color::white(0.30));
+        p.liquid(&[drop, tail], &Liquid::new(track.height(), 12.0 * k * (1.0 - smoothstep(0.5, 0.95, t)), milk));
+        ui.focus_ring(id, track, Corner::Capsule);
+        r
+    }
+}
+
+impl Ui<'_> {
+    /// Adds a switch with a label.
+    pub fn toggle(&mut self, on: &mut bool, label: &str) -> Response {
+        self.add(Toggle::new(on).label(label))
+    }
+}

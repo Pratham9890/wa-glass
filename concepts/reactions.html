@@ -1,0 +1,79 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>WA Glass: reacting to a message</title><style>
+#st{position:relative;width:100%;aspect-ratio:712/380;border-radius:22px;overflow:hidden;background:radial-gradient(60% 90% at 18% 25%,#a8502f,transparent 70%),radial-gradient(50% 70% at 90% 88%,#86722d,transparent 70%),linear-gradient(160deg,#64263f,#2b1a63 60%,#1c2a63)}
+canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:manipulation}
+.row{display:flex;flex-wrap:wrap;gap:7px;margin-top:12px}
+button{font:inherit;font-size:14px;color:var(--foreground);background:var(--secondary);border:1px solid var(--border);border-radius:99px;padding:7px 13px;cursor:pointer}
+button[aria-pressed=true]{background:var(--foreground);color:var(--background);border-color:var(--foreground)}button:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
+p{margin:12px 0 0;font-size:14.5px;line-height:1.45;color:var(--muted-foreground)}
+</style></head><body>
+<div id="st"><canvas role="img" aria-label="Two messages. The smile button beside a message opens a strip of emoji, the one that is picked travels to the corner of the message."></canvas></div>
+<div class="row"><button id="auto" aria-pressed="true">Play by itself</button><button id="slow" aria-pressed="false">Slow motion</button><button id="other">Somebody else reacts</button></div>
+<p>Move the mouse over a message and press the smile to try it yourself. Pick another emoji to change yours, or the same one to take it back.</p>
+<script>
+const W=712,H=380,TAU=Math.PI*2,cv=document.querySelector('canvas'),c=cv.getContext('2d'),k=Math.max(2,devicePixelRatio||1);cv.width=W*k;cv.height=H*k;
+const F=getComputedStyle(document.body).fontFamily,calm=matchMedia('(prefers-reduced-motion:reduce)').matches;
+const cl=(v,a=0,b=1)=>Math.max(a,Math.min(b,v)),mix=(a,b,t)=>a+(b-a)*t;
+// A spring that keeps its speed when it is sent somewhere else.
+class S{constructor(v,r=.36,z=.8){this.v=this.t=v;this.s=0;this.r=r;this.z=z;this.d=0}
+ to(t,d=0){if(t!==this.t){this.t=t;this.d=d}return this}set(v){this.v=this.t=v;this.s=0;this.d=0}as(r,z){this.r=r;this.z=z;return this}
+ step(dt){if(calm){this.v=this.t;this.s=0;return}if((this.d-=dt)>0)return;const w=TAU/this.r;for(let n=0;n<4;n++){const h=dt/4;this.s+=(-w*w*(this.v-this.t)-2*this.z*w*this.s)*h;this.v+=this.s*h}}}
+const EM=['👍','❤️','😂','😮','😢','🙏'],pic={};
+// Drawn once and scaled, so a growing emoji never trembles.
+const img=e=>{if(!pic[e]){const o=document.createElement('canvas');o.width=o.height=160;const x=o.getContext('2d');x.font='116px "Segoe UI Emoji","Apple Color Emoji","Noto Color Emoji",sans-serif';x.textAlign='center';x.textBaseline='alphabetic';const m=x.measureText(e);x.fillText(e,80,80+(m.actualBoundingBoxAscent-m.actualBoundingBoxDescent)/2);pic[e]=o}return pic[e]};
+const emoji=(e,x,y,s,a=1)=>{if(s<.5||a<=0)return;const q=s*160/116;c.globalAlpha=cl(a);c.imageSmoothingQuality='high';c.drawImage(img(e),x-q/2,y-q/2,q,q);c.globalAlpha=1};
+const box=(x,y,w,h,r,col,a=1)=>{if(w<1||h<1||a<=0)return;c.globalAlpha=cl(a);c.fillStyle=col;c.beginPath();c.roundRect(x,y,w,h,Math.min(r,w/2,h/2));c.fill();c.globalAlpha=1};
+const glass=(x,y,w,h,r,a=1,deep=1)=>{if(w<2||h<2||a<=0)return;c.save();c.globalAlpha=cl(a);c.beginPath();c.roundRect(x-w/2,y-h/2,w,h,Math.min(r,w/2,h/2));c.shadowColor='rgba(0,0,0,.42)';c.shadowBlur=(6+14*deep)*k;c.shadowOffsetY=(2+6*deep)*k;c.fillStyle='#262f35';c.fill();c.shadowColor='transparent';const g=c.createLinearGradient(0,y-h/2,0,y+h/2);g.addColorStop(0,'rgba(255,255,255,.55)');g.addColorStop(.5,'rgba(255,255,255,.14)');g.addColorStop(1,'rgba(255,255,255,.34)');c.strokeStyle=g;c.lineWidth=1;c.stroke();c.restore()};
+const text=(s,x,y,o={})=>{const{size=15,w=450,col='#fff',a=1,al='left'}=o;if(a<=0)return 0;c.globalAlpha=cl(a);c.font=`${w} ${size}px ${F}`;c.textAlign=al;c.textBaseline='middle';c.fillStyle=col;c.fillText(s,x,y);c.globalAlpha=1;return c.measureText(s).width};
+const wide=(s,z)=>{c.font=`450 ${z}px ${F}`;return c.measureText(s).width};
+const mk=(own,s,y,time)=>{const w=wide(s,15)+(own?28:12),x=own?606-w:104,h=own?38:26;return{own,s,time,x,y,w,h,
+ bx:own?x+20:x+w-10,by:y+h+(own?3:7),sx:own?x-26:x+w+24,sy:y+h/2,dip:new S(0,.34,.42),lit:new S(0,.3,1),smile:new S(0,.26,.85),glow:new S(0,.5,1),
+ list:[],bw:new S(0,.3,.72),bh:new S(0,.3,.6),num:new S(0,.3,.9),shown:1}};
+const M=[mk(0,'The 7:40 ferry is cancelled. Next one is 9:15.',150,'22:02'),mk(1,'Then breakfast first. I’ll move the booking.',250,'22:06  Read')];
+const N=7,SL=40,SW=N*SL+14,SH=50;let strip=null,fly=[],ptr={x:-99,y:-99},press=0;
+const mine=m=>m.list.find(q=>q.mine&&!q.gone);
+function open(m){const y=m.y-37,x=cl(m.own?m.x+m.w-SW/2:m.x+SW/2-8,90+SW/2,622-SW/2);
+ strip={m,home:[m.sx,m.sy],x:new S(m.sx,.36,.8).to(x),y:new S(m.sy,.32,.82).to(y),w:new S(30,.38,.8).to(SW),h:new S(30,.32,.82).to(SH),cx:x,cy:y,on:1,
+  e:[...EM,'+'].map((e,i)=>{const n=m.own?N-1-i:i;return{e,s:new S(0,.34,.62).to(1,.05+n*.022),z:new S(1,.2,.9),l:new S(0,.2,.9)}})}}
+function close(){if(!strip||!strip.on)return;const s=strip;s.on=0;s.x.as(.26,1).to(s.home[0]);s.y.as(.26,1).to(s.home[1]);s.w.as(.24,1).to(24);s.h.as(.24,1).to(24);s.e.forEach(q=>q.s.as(.16,1).to(0))}
+const width=m=>{const l=m.list.filter(q=>!q.gone),n=l.reduce((a,q)=>a+q.n,0);return l.length?l.length*21+9+(n>1?13:0):0};
+const settle=m=>{const w=width(m),n=m.list.filter(q=>!q.gone).reduce((a,q)=>a+q.n,0);m.bw.as(w?.3:.24,w?.72:1).to(w);m.bh.as(w?.3:.24,w?.62:1).to(w?28:0);m.num.to(n>1?1:0);if(n>1)m.shown=n};
+function drop(m){const q=mine(m);if(!q)return;q.mine=0;if(--q.n<1){q.gone=1;q.s.as(.22,1).to(0)}settle(m)}
+// It has arrived: the drop of glass becomes the one on the message.
+function land(m,e,own,from){if(own)drop(m);let q=m.list.find(q=>q.e===e&&!q.gone);if(q){q.n++;q.s.s+=5}else{q={e,n:1,s:new S(from?1:0,.32,.55).to(1)};if(from)q.s.s=-3.2;m.list.push(q)}
+ if(own)q.mine=1;const empty=m.bh.v<2;settle(m);if(from&&empty){m.bw.v=from.w;m.bh.v=from.h;m.bh.s=-60;m.bw.s=80}else m.bh.s+=130;m.dip.s+=62;m.glow.v=1;m.glow.t=0}
+function pick(i){const s=strip,m=s.m,e=EM[i];if(!e){close();return}const x0=s.x.v-SW/2+7+SL*(i+.5),q=s.e[i];
+ if(mine(m)?.e===e){q.z.s-=6;close();drop(m);m.dip.s-=30;return}
+ // The strip draws itself together around the emoji and takes it along.
+ fly.push({m,e,own:1,x:new S(s.x.v,.36,.92).to(m.bx),y:new S(s.y.v,.44,.86).to(m.by),w:new S(s.w.v,.24,1).to(30),h:new S(s.h.v,.26,1).to(28),
+  ex:new S(x0-s.x.v,.2,1).to(0),ey:new S(q.l.v,.2,1).to(0),es:new S(25*q.z.v,.3,.8).to(17),rest:s.e.filter(o=>o!==q).map(o=>({e:o.e,x:x0-s.x.v+SL*(s.e.indexOf(o)-i),s:new S(o.s.v*o.z.v,.15,1).to(0)})),t:0});strip=null}
+function other(m,e){fly.push({m,e,x:new S(m.bx,.3,1),y:new S(m.by+16,.34,.8).to(m.by),w:new S(6,.3,.8).to(30),h:new S(6,.3,.8).to(28),ex:new S(0),ey:new S(0),es:new S(0,.3,.7).to(17),rest:[],t:0})}
+const inside=(x,y,X,Y,w,h)=>Math.abs(x-X)<=w/2&&Math.abs(y-Y)<=h/2;
+const slot=()=>strip&&strip.on&&inside(ptr.x,ptr.y,strip.cx,strip.cy,SW,SH+16)?cl(Math.floor((ptr.x-strip.cx+SW/2-7)/SL),0,N-1):-1;
+const over=()=>strip&&strip.on?strip.m:M.find(m=>ptr.y>m.y-10&&ptr.y<m.y+m.h+20&&ptr.x>m.x-46&&ptr.x<m.x+m.w+46);
+function click(){press=1;const i=slot();if(i>=0)return pick(i);const m=M.find(m=>Math.hypot(ptr.x-m.sx,ptr.y-m.sy)<20||(width(m)&&inside(ptr.x,ptr.y,m.bx,m.by,m.bw.v+8,34)));const was=strip;close();if(m&&was?.m!==m)open(m)}
+// The show.
+const at=(m,i)=>{const x=cl(m.own?m.x+m.w-SW/2:m.x+SW/2-8,90+SW/2,622-SW/2);return[x-SW/2+7+SL*(i+.5),m.y-35]};
+const [A,B]=M,go=(t,p)=>[t,p],SHOW=[go(.3,[300,165]),go(.9,[A.sx,A.sy]),[1.5,0],go(2,at(A,5)),go(2.65,at(A,1)),[3.4,0],go(4.3,[430,330]),[5,()=>other(B,'😂')],[6.3,()=>other(B,'❤️')],go(7.2,[B.sx,B.sy]),[7.9,0],go(8.3,at(B,2)),[9.1,0],go(10.2,[A.sx,A.sy]),[10.9,0],go(11.3,at(A,0)),[12,0],go(13.2,[A.sx,A.sy]),[13.8,0],go(14.2,at(A,0)),[14.9,0],go(15.8,[660,345]),[17,()=>{for(const m of M){m.list.forEach(q=>{q.gone=1;q.mine=0;q.s.as(.22,1).to(0)});settle(m)}}],[18,'again']];
+let auto=!calm,T=0,ix=0,mx=new S(660,.55,1),my=new S(345,.55,1),slow=false;
+function play(dt){T+=dt;while(ix<SHOW.length&&T>=SHOW[ix][0]){const a=SHOW[ix++][1];if(a===0)click();else if(a==='again'){T=0;ix=0}else if(typeof a==='function')a();else{mx.to(a[0]);my.to(a[1])}}mx.step(dt);my.step(dt);ptr.x=mx.v;ptr.y=my.v}
+function step(dt){if(auto)play(dt);press=Math.max(0,press-dt*6);const o=over(),i=slot();
+ for(const m of M){m.smile.to(o===m&&!(strip&&strip.on)?1:0);m.lit.to(o===m?1:0);for(const s of[m.dip,m.lit,m.smile,m.glow,m.bw,m.bh,m.num])s.step(dt);m.list.forEach(q=>q.s.step(dt));m.list=m.list.filter(q=>!q.gone||q.s.v>.02)}
+ if(strip){const s=strip;s.e.forEach((q,n)=>{const d=i<0?9:(ptr.x-(s.cx-SW/2+7+SL*(n+.5)))/SL,b=s.on?Math.exp(-d*d*1.1):0;q.z.to(1+.36*b);q.l.to(-9*b);q.s.step(dt);q.z.step(dt);q.l.step(dt)});for(const v of[s.x,s.y,s.w,s.h])v.step(dt);if(!s.on&&s.h.v<25)strip=null}
+ for(const f of fly){f.t+=dt;for(const v of[f.x,f.y,f.w,f.h,f.ex,f.ey,f.es])v.step(dt);f.rest.forEach(r=>r.s.step(dt));if(calm||(f.t>.12&&Math.abs(f.x.v-f.m.bx)<3&&f.y.v>f.m.by-2.5&&f.y.v<f.m.by+4)){f.end=1;land(f.m,f.e,f.own,{w:f.w.v,h:f.h.v})}}fly=fly.filter(f=>!f.end)}
+function draw(){c.setTransform(k,0,0,k,0,0);c.clearRect(0,0,W,H);
+ glass(356,206,532,316,30,.93,1);box(108,32,46,46,23,'#f0a070');text('M',131,56,{size:20,w:650,col:'#0f1a1e',al:'center'});text('Maya',168,72,{size:16,w:650});
+ for(const m of M){const y=m.y+m.dip.v;if(m.own){box(m.x,y,m.w,m.h,17,'#eef1f0',.94)}else box(m.x-6,y-3,m.w+12,m.h+6,14,'#fff',.07*m.lit.v+.09*m.glow.v);
+  text(m.s,m.x+(m.own?14:6),y+m.h/2,{col:m.own?'#0f1a1e':'#fff'});text(m.time,m.own?m.x+m.w-4:m.x+6,m.y+m.h+13,{size:12,col:'#fff',a:.7,al:m.own?'right':'left'});
+  const s=m.smile.v;if(s>.02){const h=Math.hypot(ptr.x-m.sx,ptr.y-m.sy)<20?1:0;const r=15*(.6+.4*s)*(1-.1*press*h);c.save();c.globalAlpha=cl(s);c.translate(m.sx,m.sy);c.scale(r/15,r/15);c.fillStyle=`rgba(255,255,255,${.13+.1*h})`;c.beginPath();c.arc(0,0,15,0,TAU);c.fill();c.strokeStyle='#fff';c.lineWidth=1.5;c.lineCap='round';c.beginPath();c.arc(0,0,7.5,0,TAU);c.stroke();c.beginPath();c.arc(0,.6,3.7,.35,Math.PI-.35);c.stroke();c.fillStyle='#fff';for(const e of[-2.7,2.7]){c.beginPath();c.arc(e,-2,1,0,TAU);c.fill()}c.restore()}
+  if(m.bh.v>1){const Y=m.by+m.dip.v,w=Math.max(m.bw.v,m.bh.v);glass(m.bx,Y,w,m.bh.v,20,1,.15);const l=m.list,tot=l.filter(q=>!q.gone).length||1,num=m.num.v;let x=m.bx-(tot*21+13*num)/2+10.5;for(const q of l){if(q.gone){emoji(q.e,x,Y+6*(1-q.s.v),17*q.s.v,q.s.v);continue}emoji(q.e,x,Y,17*q.s.v);x+=21}if(num>.02)text(m.shown,x-3,Y+.5,{size:12,w:650,a:num,al:'center'})}}
+ if(strip){const s=strip,a=s.on?1:cl((s.h.v-24)/12);glass(s.x.v,s.y.v,s.w.v,s.h.v,26,a);const p=(s.w.v-14)/(SW-14);s.e.forEach((q,n)=>{const x=s.x.v+(n+.5-N/2)*SL*cl(p,0,1.1),y=s.y.v+q.l.v,z=q.s.v*q.z.v;if(mine(s.m)?.e===q.e)box(x-17*q.s.v,s.y.v-17*q.s.v,34*q.s.v,34*q.s.v,17,'#fff',.2*q.s.v);if(q.e==='+'){box(x-14*z,y-14*z,28*z,28*z,14,'#fff',.13*q.s.v);c.strokeStyle='#fff';c.globalAlpha=cl(q.s.v);c.lineWidth=1.8;c.lineCap='round';c.beginPath();c.moveTo(x-5*z,y);c.lineTo(x+5*z,y);c.moveTo(x,y-5*z);c.lineTo(x,y+5*z);c.stroke();c.globalAlpha=1}else emoji(q.e,x,y,25*z,q.s.v*1.5)})}
+ for(const f of fly){glass(f.x.v,f.y.v,f.w.v,f.h.v,26,1,cl((f.h.v-28)/22)+.15);for(const r of f.rest)if(r.e!=='+')emoji(r.e,f.x.v+r.x*cl(f.w.v/SW+.25),f.y.v,25*r.s.v,r.s.v);emoji(f.e,f.x.v+f.ex.v,f.y.v+f.ey.v,f.es.v)}
+ if(auto){c.save();c.translate(ptr.x,ptr.y);const q=1-.12*press;c.scale(q,q);c.beginPath();c.moveTo(0,0);c.lineTo(0,16);c.lineTo(4,12.4);c.lineTo(6.8,18.4);c.lineTo(9.4,17.2);c.lineTo(6.7,11.4);c.lineTo(11.8,11);c.closePath();c.fillStyle='#fff';c.strokeStyle='rgba(0,0,0,.6)';c.lineWidth=1.2;c.shadowColor='rgba(0,0,0,.4)';c.shadowBlur=4*k;c.fill();c.shadowBlur=0;c.stroke();c.restore()}}
+let last=0;function frame(t){const dt=Math.min(.034,(t-last)/1000||0);last=t;step(dt*(slow?.22:1));draw();requestAnimationFrame(frame)}requestAnimationFrame(frame);
+const $=i=>document.getElementById(i),setAuto=v=>{auto=v;$('auto').setAttribute('aria-pressed',v);if(v){T=0;ix=0;close();mx.set(cl(ptr.x,0,W));my.set(cl(ptr.y,0,H))}};
+const pos=e=>{const r=cv.getBoundingClientRect();ptr.x=(e.clientX-r.left)*W/r.width;ptr.y=(e.clientY-r.top)*H/r.height;cv.style.cursor=slot()>=0||M.some(m=>Math.hypot(ptr.x-m.sx,ptr.y-m.sy)<20||(width(m)&&inside(ptr.x,ptr.y,m.bx,m.by,m.bw.v+8,34)))?'pointer':'default'};
+let moved=0;cv.onpointermove=e=>{if(auto&&(moved+=Math.abs(e.movementX)+Math.abs(e.movementY))<25)return;if(auto)setAuto(false);pos(e)};cv.onpointerdown=e=>{if(auto)setAuto(false);pos(e);click()};cv.onpointerleave=()=>{moved=0;if(!auto)ptr={x:-99,y:-99}};
+$('auto').onclick=()=>setAuto(!auto);$('slow').onclick=()=>{slow=!slow;$('slow').setAttribute('aria-pressed',slow)};let nx=0;$('other').onclick=()=>other(M[nx%2],['😂','❤️','👍','😮'][nx++%4]);
+// For looking at one moment of the show.
+window.goTo=t=>{while(T<t&&t<18){step(1/120)}draw()};
+</script></body></html>
