@@ -249,6 +249,15 @@ through, because the library has none.
 - choosing who sees your status: the library only reads that list, so it is changed on the phone
 - searching channels by name: the library has no call for it, a channel is found by its address
 
+Planned but only partly there (found on 29 December 2026 by going through this list line by line):
+
+- keyboard shortcuts: only new chat, search, close, settings, side mode, next chat, not all of the
+  official ones (mute, archive, pin, mark as unread and others are missing)
+- a message is always pinned for 7 days, there is no choice
+
+Fixed then: the menu, and so deleting, did not come on photos, videos, stickers and files; video calls could not be started
+in side mode. **Small call:** hides as a notch in the upper edge, comes out under the mouse or at a click (a setting).
+
 The settings are drops around your own, and each opens into a pool where things are moved instead of ticked, as in
 `concepts/settings.html` (built on 28 December 2026, they replaced a list). To delete files from this PC you open a
 chat, choose files, and hold a button until it is full; after that Undo is there for six seconds. The stages were tried with made-up people and
