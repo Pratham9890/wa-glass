@@ -102,6 +102,8 @@ pub struct OnCall {
     /// How far it has come out of its notch, until when it stays, and whether
     /// a click brought it.
     out: Spring,
+    /// Its place, which it glides to when the window goes from under it.
+    place: Option<(Spring, Spring)>,
     until: f64,
     asked: bool,
     pub notch: Notch,
@@ -116,7 +118,16 @@ pub struct OnCall {
 
 impl OnCall {
     pub fn new(ctx: &Context, notch: Notch) -> Self {
-        Self { out: Spring::new(1.0), until: 0.0, asked: false, notch, panel: Panel::default(), now: None, turn: 0, small: false, full: false, t: Spring::new(0.0), moved: Vec2::ZERO, cheers: false, jobs: Jobs::new(ctx), bell: None, wants: None }
+        Self { place: None, out: Spring::new(1.0), until: 0.0, asked: false, notch, panel: Panel::default(), now: None, turn: 0, small: false, full: false, t: Spring::new(0.0), moved: Vec2::ZERO, cheers: false, jobs: Jobs::new(ctx), bell: None, wants: None }
+    }
+    /// Whether any of it can be seen.
+    pub fn there(&self) -> bool {
+        self.now.is_some()
+    }
+    pub fn shift(&mut self, off: Vec2) {
+        if let Some((x, y)) = &mut self.place {
+            (x.value, y.value) = (x.value + off.x, y.value + off.y);
+        }
     }
     pub fn on(&self) -> bool {
         self.now.as_ref().is_some_and(|n| !matches!(n.stage, Stage::Over(_)))
@@ -414,6 +425,14 @@ impl Pools {
         self.ask_of(n, Ask::InCall { turn, what });
     }
 
+    /// The window is minimized: the call gets small, and is seen before it
+    /// hides in its notch.
+    pub(super) fn call_shrinks(&mut self, ctx: &mut Context) {
+        (self.line.small, self.line.cheers) = (true, false);
+        self.line.until = ctx.time + LINGER;
+        ctx.request_repaint();
+    }
+
     // ----- every frame -----
 
     /// Rings here, or quietly while it rings at the others.
@@ -534,7 +553,7 @@ impl Pools {
         }
         let gone = over && ctx.time - c.since >= BYE;
         // Where something else opens at the right, it gets out of the way.
-        let small = (self.lock.on || self.line.small || self.sheets.right.on() || self.pick.panel.on || self.list.on()) && !gone;
+        let small = (self.lock.on || self.side.up.is_some() || self.line.small || self.sheets.right.on() || self.pick.panel.on || self.list.on()) && !gone;
         let room = shell.room(ctx);
         let spot = Rect::from_center_size(vec2(room.center().x, room.min.y + 47.0), SMALL);
         let mut act = Act::No;
@@ -576,6 +595,10 @@ impl Pools {
                 self.line.small = true;
                 // It is seen before it hides, so everybody knows where it is.
                 self.line.until = ctx.time + LINGER;
+            }
+            Act::Large if self.side.up.is_some() => {
+                self.pick_up(ctx, shell);
+                self.line.small = self.lock.on;
             }
             Act::Large if self.lock.on => {}
             Act::Large => {
@@ -912,10 +935,20 @@ impl Pools {
         }
         let t = self.line.t.value;
         if t < 0.004 {
+            self.line.place = None;
             return;
         }
         let time = ctx.time;
         let edge = if shell.side() { ctx.screen } else { shell.sheet_at };
+        // The window went from under it, or is there again: it glides over.
+        let c = spot.center();
+        let place = self.line.place.get_or_insert((Spring::new(c.x), Spring::new(c.y)));
+        let (go, dt) = (ctx.tuning(Tuning::new(0.42, 0.86)), ctx.dt * shell.pace);
+        if place.0.step(c.x, go, dt) | place.1.step(c.y, go, dt) {
+            ctx.request_repaint();
+        }
+        let off = vec2(place.0.value, place.1.value) - c;
+        let (edge, spot) = (edge.translate(off), spot.translate(off));
         // Out of the way it is a notch in the edge, and drops down to be used.
         let out = self.notch_out(ctx, shell, edge, spot, on);
         let o = self.line.out.value;

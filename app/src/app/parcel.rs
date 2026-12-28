@@ -27,18 +27,20 @@ const LARGEST: u64 = 2_000_000_000;
 pub const USUAL: u32 = 1600;
 pub const HD: u32 = 4096;
 
-struct Item {
-    path: PathBuf,
-    name: String,
-    size: u64,
-    photo: bool,
+pub struct Item {
+    pub path: PathBuf,
+    pub name: String,
+    pub size: u64,
+    pub photo: bool,
     /// Its size, its length and a tiny JPEG of it.
     film: Option<((u32, u32), f32, Vec<u8>)>,
     /// A film is being made anew: how far that is.
-    part: Option<f32>,
+    pub part: Option<f32>,
     /// What is really sent, if it is another file.
     made: Option<PathBuf>,
-    picture: Option<(ImageId, f32)>,
+    pub picture: Option<(ImageId, f32)>,
+    /// The first page of a PDF, only to look at.
+    pub page: Option<(ImageId, f32)>,
     /// A photo as it was, small, and what was done to it.
     base: Option<image::RgbaImage>,
     edits: Edits,
@@ -55,6 +57,7 @@ impl Item {
 pub enum Packed {
     Chosen(PathBuf),
     Picture(PathBuf, (u32, u32), Vec<u8>),
+    Page(PathBuf, image::RgbaImage),
     Film(PathBuf, (u32, u32), f32, Vec<u8>),
     Part(PathBuf, f32),
     Made(PathBuf, Result<PathBuf, String>),
@@ -69,15 +72,15 @@ pub enum Packed {
 pub struct Parcel {
     pub panel: Panel,
     who: usize,
-    items: Vec<Item>,
+    pub items: Vec<Item>,
     /// Which one is shown large.
-    at: usize,
-    text: String,
-    focus: bool,
+    pub at: usize,
+    pub text: String,
+    pub focus: bool,
     /// It can be opened once.
-    once: bool,
+    pub once: bool,
     /// Photos go as large as they are.
-    hd: bool,
+    pub hd: bool,
     /// A photo is being changed.
     pub editor: Option<Editor>,
     pub jobs: Jobs<Packed>,
@@ -161,8 +164,16 @@ impl Pools {
         });
     }
 
-    /// A file was dropped on the window, or chosen: it goes to the chat that
-    /// is being used.
+    /// Another file for the ones that are handed over.
+    pub(super) fn hand_more(&mut self, shell: &Shell) {
+        let window = shell.window;
+        self.parcel.jobs.run_with(move |tell| {
+            if let Some(p) = win::choose_file(window, "Add another file", "*.*") {
+                tell.send(Packed::Chosen(p));
+            }
+        });
+    }
+
     /// A copied picture becomes a file, which is sent like any other.
     pub fn paste(&mut self, shell: &mut Shell, size: (u32, u32), pixels: Vec<u8>) {
         if self.shown.focus.is_none_or(|k| self.flow.wide[k] == 0.0) {
@@ -177,8 +188,10 @@ impl Pools {
         });
     }
 
+    /// A file was dropped on the window, or chosen: it goes to the chat that
+    /// is being used.
     pub fn pack(&mut self, ctx: &mut Context, shell: &mut Shell, path: &Path) {
-        if self.parcel.panel.on {
+        if self.parcel.panel.on || self.hand.on() {
             self.add_item(shell, path);
         } else {
             let Some(k) = self.shown.focus.filter(|k| self.flow.wide[*k] > 0.0) else {
@@ -202,7 +215,7 @@ impl Pools {
         ctx.request_repaint();
     }
 
-    fn add_item(&mut self, shell: &mut Shell, path: &Path) {
+    pub(super) fn add_item(&mut self, shell: &mut Shell, path: &Path) {
         let p = &mut self.parcel;
         if p.items.iter().any(|i| i.path == path) {
             return;
@@ -224,9 +237,17 @@ impl Pools {
         }
         let photo = PHOTOS.contains(&end_of(path).as_str());
         let name = path.file_name().map_or_else(|| "File".into(), |n| n.to_string_lossy().into_owned());
-        p.items.push(Item { path: path.into(), name, size, photo, film: None, part: None, made: None, picture: None, base: None, edits: Edits::default() });
+        p.items.push(Item { path: path.into(), name, size, photo, film: None, part: None, made: None, picture: None, page: None, base: None, edits: Edits::default() });
         p.at = p.items.len() - 1;
         let end = end_of(path);
+        if end == "pdf" {
+            let path = path.to_path_buf();
+            p.jobs.run_with(move |tell| {
+                if let Some(page) = glass_kit::page::first(&path, 360) {
+                    tell.send(Packed::Page(path, page));
+                }
+            });
+        }
         if FILMS.contains(&end.as_str()) {
             let path = path.to_path_buf();
             let mp4 = is_mp4(&end);
@@ -283,6 +304,12 @@ impl Pools {
                 Packed::Picture(path, size, rgba) => {
                     if let Some(i) = self.parcel.items.iter_mut().find(|i| i.path == path) {
                         i.picture = Some((ctx.add_image(size.0, size.1, rgba), size.0 as f32 / size.1.max(1) as f32));
+                    }
+                }
+                Packed::Page(path, page) => {
+                    if let Some(i) = self.parcel.items.iter_mut().find(|i| i.path == path) {
+                        let (w, h) = page.dimensions();
+                        i.page = Some((ctx.add_image(w, h, page.into_raw()), w as f32 / h.max(1) as f32));
                     }
                 }
                 Packed::Film(path, size, long, small) => {
@@ -351,7 +378,9 @@ impl Pools {
 
     pub(super) fn parcel_page(&mut self, ctx: &mut Context, shell: &mut Shell) {
         if !self.parcel.panel.there() || self.parcel.who >= self.chats.len() {
-            self.unpack();
+            if !self.hand.on() {
+                self.unpack();
+            }
             return;
         }
         let k = self.parcel.who;
@@ -538,13 +567,11 @@ impl Pools {
         }
         if let Some(n) = less {
             let i = self.parcel.items.remove(n);
-            if let Some((picture, _)) = i.picture {
-                ctx.remove_image(picture);
-            }
+            self.trash.extend(i.picture.into_iter().chain(i.page).map(|p| p.0));
             ctx.request_repaint();
         }
         if send && was {
-            self.send_parcel(ctx, k);
+            self.send_parcel(ctx, &[k], false);
         } else if close || (was && !self.parcel.panel.on) {
             self.parcel.panel.close();
             // What was written is not lost.
@@ -555,9 +582,9 @@ impl Pools {
     }
 
     /// Its pictures go, once nobody sees them any more.
-    fn unpack(&mut self) {
+    pub(super) fn unpack(&mut self) {
         let old = std::mem::take(&mut self.parcel.items);
-        self.trash.extend(old.into_iter().filter_map(|i| i.picture).map(|p| p.0));
+        self.trash.extend(old.into_iter().flat_map(|i| i.picture.into_iter().chain(i.page)).map(|p| p.0));
         if let Some(mut e) = self.parcel.editor.take() {
             self.trash.extend(e.end());
         }
@@ -623,20 +650,33 @@ impl Pools {
         ctx.request_repaint();
     }
 
-    fn send_parcel(&mut self, ctx: &mut Context, k: usize) {
+    /// Sends it to these chats. `hand`: from the edge, so nothing that is
+    /// begun in the chat has to do with it.
+    pub(super) fn send_parcel(&mut self, ctx: &mut Context, to: &[usize], hand: bool) {
         self.parcel.panel.close();
-        let mut text = std::mem::take(&mut self.parcel.text).trim().to_string();
-        let q = &mut self.quotes[k];
-        let mut to = (q.on && !q.edit).then(|| q.m.clone());
-        self.quote_off(k);
+        let text = std::mem::take(&mut self.parcel.text).trim().to_string();
+        let items = std::mem::take(&mut self.parcel.items);
+        for (n, k) in to.iter().enumerate() {
+            self.send_items(ctx, *k, &items, text.clone(), n == 0, hand);
+        }
+        self.trash.extend(items.into_iter().flat_map(|i| i.page.into_iter().chain(i.picture.filter(|_| !i.seen()))).map(|p| p.0));
+    }
+
+    /// `first`: the pictures go to this chat, the others make their own.
+    fn send_items(&mut self, ctx: &mut Context, k: usize, items: &[Item], mut text: String, first: bool, hand: bool) {
+        let q = &self.quotes[k];
+        let mut to = (!hand && q.on && !q.edit).then(|| q.m.clone());
+        if !hand {
+            self.quote_off(k);
+        }
         // Photos that go together are shown together.
-        let photos = self.parcel.items.iter().filter(|i| i.photo).count() as u32;
+        let photos = items.iter().filter(|i| i.photo).count() as u32;
         let once = self.parcel.once;
         let album = (photos > 1 && !once).then(crate::link::new_id);
         if let Some(id) = &album {
             self.ask(Ask::Album { chat: self.chats[k].row.id.clone(), id: id.clone(), photos });
         }
-        for (n, i) in std::mem::take(&mut self.parcel.items).into_iter().enumerate() {
+        for (n, i) in items.iter().enumerate() {
             let shape = i.picture.map_or(1.0, |p| p.1);
             let answers = to.take();
             let end = end_of(&i.path);
@@ -666,7 +706,7 @@ impl Pools {
                 media: Some(Media { mime: mime(&end_of(&path)).into(), size: i.size, width, height, preview, file: Some(path.clone()) }),
                 ..Default::default()
             };
-            if let (Some((picture, _)), Kind::Photo | Kind::Video) = (i.picture, m.kind) {
+            if let (Some((picture, _)), Kind::Photo | Kind::Video) = (i.picture.filter(|_| first), m.kind) {
                 self.pictures.insert(m.id.clone(), picture);
                 self.media.aspect.insert(m.id.clone(), shape);
                 self.media.have(&m.id);
@@ -678,6 +718,9 @@ impl Pools {
             self.ask(Ask::SendFile { message: m.clone(), path, album, answers: answers.map(|t| (t.chat, t.id)), once });
             // What can be opened once is not kept here either.
             self.came(ctx, if once { Message { kind: Kind::Once, media: None, more: More::None, detail: String::new(), ..m } } else { m });
+        }
+        if hand {
+            return ctx.request_repaint();
         }
         self.scroll[k].0 = 0.0;
         self.write = Some(k);

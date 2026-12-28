@@ -34,6 +34,7 @@ pub mod live;
 pub mod look;
 pub mod motion;
 pub mod ogg;
+pub mod page;
 pub mod pics;
 pub mod scan;
 pub mod secret;

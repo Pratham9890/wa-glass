@@ -250,10 +250,15 @@ impl Shell {
         if self.side() { ctx.screen.shrink(10.0) } else { self.body }
     }
 
+    /// Whether there is a picture of the desktop to cut glass out of.
+    pub fn sees(&self) -> bool {
+        self.desktop.is_some() && !self.freeze
+    }
+
     /// Leaves the window. Returns whether that is possible: without a picture
     /// of the desktop nothing can be cut out.
     pub fn go_aside(&mut self, ctx: &mut Context) -> bool {
-        if self.desktop.is_none() || self.freeze || self.side_there() {
+        if !self.sees() || self.side_there() {
             return false;
         }
         self.settings_open = false;
@@ -270,7 +275,7 @@ impl Shell {
     }
 
     /// Where the sheet is as a window, seen from the whole desktop.
-    fn home(&self, ctx: &Context) -> Rect {
+    pub fn home(&self, ctx: &Context) -> Rect {
         let Some(p) = ctx.window_place else { return ctx.screen.shrink(MARGIN) };
         let r = match p.zoomed {
             true => ctx.screen.expand(12.0),
@@ -532,7 +537,10 @@ impl Shell {
             let less = (1.0 - body.width() / 900.0).clamp(0.0, 1.0);
             sheet.shapes[0].tint = Some(Color::rgb(0.05, 0.085, 0.10).alpha(0.46 * less));
         }
-        if self.aside.is_some() && body.width() < 160.0 {
+        // Gone through the upper edge, as when a call stays there.
+        let above = self.aside.is_some() && body.max.y <= ctx.screen.min.y + 1.0;
+        let beside = (body.center().x - ctx.screen.center().x).abs() > ctx.screen.width() * 0.25;
+        if self.aside.is_some() && body.width() < 160.0 && beside {
             // At the edge of the screen it grows out of it.
             let tint = sheet.shapes[0].tint;
             sheet.shapes.push(rim(ctx.screen, body.center(), body.height()).tint(tint).join((RIM * ((160.0 - body.width()) / 70.0).clamp(0.0, 1.0)).max(0.01)));
@@ -548,7 +556,10 @@ impl Shell {
         }
         let swing = |t: f32| 34.0 * (-3.4 * t).exp() * (10.0 * t).sin();
         sheet.pulls = self.pulls.iter().map(|&(at, t)| Pull { at, amount: swing(t), reach: 300.0 }).collect();
-        ctx.background().glass(&sheet);
+        let gone = self.aside.is_some() && !body.intersects(&ctx.screen);
+        if !above && !gone {
+            ctx.background().glass(&sheet);
+        }
         ctx.window_shape = Some(WindowShape {
             rect: if self.aside.is_some() { ctx.screen } else { body },
             corner: RADIUS.into(),
@@ -622,6 +633,11 @@ impl Shell {
                 if !self.go_aside(ctx) {
                     self.say("The desktop can't be seen now, so this is not possible");
                 }
+            }
+            // The app keeps something on the screen, and takes care of it.
+            Some(2) if ctx.stays_up => {
+                ctx.put_down = true;
+                ctx.request_repaint();
             }
             Some(2) => ctx.host_commands.push(HostCommand::Minimize),
             Some(3) => ctx.host_commands.push(HostCommand::ZoomWindow),

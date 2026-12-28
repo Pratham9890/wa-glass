@@ -1,0 +1,118 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Send from the edge</title><style>
+FONTFACE
+:root{--ink:#16191f;--milk:#f1f3ee}
+body{margin:0;font-family:IS,var(--font-sans),sans-serif}
+.opt{margin:0 0 34px}
+.top{display:flex;align-items:baseline;gap:14px;margin:0 2px 10px}
+.top h2{font-size:17px;font-weight:600;margin:0;color:var(--foreground)}
+.top p{margin:0;font-size:14px;line-height:1.45;color:var(--foreground);opacity:.78;flex:1;max-width:66ch}
+.top button{font:600 13px IS,sans-serif;border:0;border-radius:99px;padding:8px 14px;background:var(--secondary);color:var(--foreground);cursor:pointer}
+.box{position:relative;border-radius:18px;overflow:hidden}
+.stage{position:absolute;left:0;top:0;width:712px;height:430px;transform-origin:0 0;color:#fff;overflow:hidden;
+ background:radial-gradient(60% 80% at 18% 12%,#e9a27c 0,#e9a27c00 70%),radial-gradient(70% 90% at 92% 100%,#1f5f6b 0,#1f5f6b00 70%),linear-gradient(160deg,#8c6f86,#40607c 55%,#23404d)}
+.stage svg.g{position:absolute;inset:0;width:712px;height:430px}
+.doc{position:absolute;left:36px;top:34px;width:210px;color:#fff;opacity:.5}
+.doc i{display:block;height:7px;border-radius:4px;background:#fff;opacity:.4;margin:0 0 12px}
+.el{position:absolute;left:0;top:0;transform-origin:50% 50%;will-change:transform,opacity}
+.face{width:64px;height:64px;margin:-32px 0 0 -32px;border-radius:50%;display:grid;place-items:center;font-weight:600;font-size:23px;color:var(--ink);box-shadow:inset 0 0 0 2px #ffffff66;overflow:hidden}
+button.el{border:0;padding:0;font-family:inherit;cursor:pointer}
+button:focus-visible,input:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.nm{font-size:13px;font-weight:600;white-space:nowrap;transform:translate(-50%,0);text-shadow:0 1px 6px #0008}
+.file{width:58px;height:72px;margin:-36px 0 0 -29px;border-radius:8px;overflow:hidden;box-shadow:0 8px 22px #0006}
+.round{width:44px;height:44px;margin:-22px 0 0 -22px;border-radius:50%;display:grid;place-items:center;color:#fff;background:#ffffff26}
+.round.milk{background:var(--milk);color:var(--ink)}
+.round svg,.ic svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.lay{position:absolute;left:0;top:0;width:712px;height:430px;pointer-events:none}
+.lay>*{position:absolute;pointer-events:auto}
+.pre{border-radius:14px;overflow:hidden;box-shadow:0 6px 20px #0004}
+.pre svg,.file svg,.th svg{width:100%;height:100%;display:block}
+.t1{font-weight:600;font-size:15px;white-space:nowrap}.t2{font-size:13px;opacity:.78;white-space:nowrap}
+input{font:500 14.5px IS,sans-serif;color:#fff;background:none;border:0;outline-offset:6px!important;border-radius:6px;padding:0}
+input::placeholder{color:#ffffffb8}
+.th{width:36px;height:44px;border-radius:9px;overflow:hidden;border:0;padding:0;cursor:pointer;opacity:.7}
+.th[aria-pressed=true]{opacity:1;box-shadow:0 0 0 2.5px var(--milk)}
+.ths{display:flex;gap:9px}
+.msg{font-size:14px;line-height:1.4;padding:9px 14px;border-radius:17px;background:#ffffff17}
+@media(max-width:560px){.top{flex-wrap:wrap}.top p{order:3;flex-basis:100%}.top h2{flex:1}}
+</style>
+<body><div id="root"></div>
+<svg width="0" height="0" style="position:absolute"><defs>
+<filter id="goo" x="-60" y="-60" width="832" height="550" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+<feGaussianBlur in="SourceAlpha" stdDeviation="9"/><feComponentTransfer result="a"><feFuncA type="linear" slope="24" intercept="-11"/></feComponentTransfer>
+<feMorphology in="a" operator="erode" radius="1.3" result="e"/><feComposite in="a" in2="e" operator="out" result="rim"/>
+<feFlood flood-color="#fff" flood-opacity=".5"/><feComposite in2="rim" operator="in" result="line"/>
+<feGaussianBlur in="a" stdDeviation="7" result="s"/><feOffset in="s" dx="0" dy="8" result="lo"/><feComposite in="a" in2="lo" operator="out" result="hi"/>
+<feFlood flood-color="#fff" flood-opacity=".34"/><feComposite in2="hi" operator="in" result="glow"/>
+<feGaussianBlur in="a" stdDeviation="11"/><feOffset dy="7" result="sh"/><feFlood flood-color="#000" flood-opacity=".32"/><feComposite in2="sh" operator="in"/><feComposite in2="a" operator="out" result="shadow"/>
+<feFlood flood-color="#14202a" flood-opacity=".62"/><feComposite in2="a" operator="in" result="body"/>
+<feMerge><feMergeNode in="shadow"/><feMergeNode in="body"/><feMergeNode in="glow"/><feMergeNode in="line"/></feMerge></filter></defs></svg>
+<script>
+const I={plus:'<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',up:'<svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg>',send:'<svg viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-3-6z"/></svg>',x:'<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',ok:'<svg viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></svg>'};
+const map='<svg viewBox="0 0 150 190" preserveAspectRatio="xMidYMid slice"><rect width="150" height="190" fill="#f6f4ec"/><path d="M0 60q40-30 80 0t70-10M0 85q40-30 80 0t70-10M0 110q45-25 85 0t65-8M0 135q45-25 85 0t65-8" fill="none" stroke="#b9c9b4" stroke-width="3"/><path d="M20 165q30-60 60-55t50-70" fill="none" stroke="#d9573f" stroke-width="5" stroke-dasharray="9 6" stroke-linecap="round"/><circle cx="130" cy="40" r="7" fill="#d9573f"/><rect x="14" y="14" width="64" height="8" rx="4" fill="#40484a"/></svg>';
+const pic=(a,b,c)=>`<svg viewBox="0 0 150 190" preserveAspectRatio="xMidYMid slice"><rect width="150" height="190" fill="${a}"/><circle cx="104" cy="62" r="17" fill="#fff3d6"/><path d="M0 130l45-55 35 42 28-30 42 48v55H0z" fill="${b}"/><path d="M0 160l50-32 46 26 54-28v64H0z" fill="${c}"/></svg>`;
+const files=[['Route map.pdf','108 KB',map],['Summit.jpg','2.4 MB',pic('#f2a27f','#75627f','#33304a')],['Lake.jpg','1.9 MB',pic('#9ccfd8','#3f7f86','#1d454d')]];
+const F=[['Maya',null],['Noor','#a99be0'],['Theo','#f0b35c'],['Ines','#66d3c4']];
+const el=(p,t,c,h='')=>{const e=document.createElement(t);e.className=c;e.innerHTML=h;p.append(e);return e};
+const calm=matchMedia('(prefers-reduced-motion:reduce)').matches;
+// where everything is in each step: x y w h of water, x y s o of things
+const shared={edge:[[674,175,80,80],[646,155,120,120],[688,185,70,70]],file:[[250,320,1,1],[662,215,.7,1],[700,215,.1,0]]};
+const spots=[[575,70],[520,160],[520,265],[575,355]];
+const opts=[
+{k:'A',n:'Drains into the person',p:'The file floats in a pool below the person. Press the arrow in the neck between them and the pool runs up into their drop.',
+ face:[356,62,1.12],nm:[356,0,0],water:{pool:[166,142,380,258],neck:[331,80,50,84],head:[316,22,80,80]},home:[540,50,70,40],
+ gone:{pool:[326,32,60,60],neck:[331,50,50,40],head:[312,18,88,88]},R:{pool:38,neck:20,head:44},out:[518,176],send:[356,122],icon:'up',plus:[506,358],
+ lay(){return `<div class="pre" style="left:192px;top:166px;width:124px;height:158px"></div><div class="info" style="left:336px;top:178px"></div><div class="ths" style="left:336px;top:262px"></div><input aria-label="Caption" placeholder="Say something with it" style="left:194px;top:348px;width:270px;height:22px">`}},
+{k:'B',n:'Stays at the edge',p:'A low pool grows out of the edge where you dropped it, so your work stays visible. The person and Send are beads on its rim.',
+ face:[338,215,1.12],water:{pool:[338,118,420,194],neck:[330,185,40,60],head:[298,175,80,80]},home:[640,175,90,80],
+ gone:{pool:[676,176,80,80],neck:[690,190,50,50],head:[690,190,50,50]},R:{pool:40,neck:20,head:40},out:[672,152],send:[672,316],icon:'send',extra:{bead:[642,286,60,60]},plus:[672,240],
+ lay(){return `<div class="pre" style="left:396px;top:140px;width:94px;height:116px"></div><div class="info" style="left:508px;top:146px"></div><div class="ths" style="left:508px;top:206px"></div><input aria-label="Caption" placeholder="Say something with it" style="left:398px;top:274px;width:230px;height:22px">`}},
+{k:'C',n:'Already in the chat',p:'The chat opens with the file as a message that has not left yet. You write in the message itself, and see exactly what they will get.',
+ face:[206,52,.8],water:{pool:[166,14,400,402],neck:[180,30,40,40],head:[176,22,60,60]},home:[540,50,70,40],
+ gone:{pool:[166,14,400,402],neck:[180,30,40,40],head:[176,22,60,60]},R:{pool:38,neck:20,head:30},out:[536,48],send:[540,384],icon:'send',plus:[284,340],stay:1,
+ lay(){return `<div class="t1" style="left:246px;top:34px">Maya</div><div class="t2" style="left:246px;top:54px">online</div><div class="msg" style="left:188px;top:98px">Do you have the way up?</div><div class="msg" style="left:188px;top:139px">We start at six</div><div class="un" style="left:316px;top:186px;width:204px;height:214px;border-radius:24px;box-sizing:border-box;border:2px dashed #ffffffa6;background:#ffffff14;transition:background .5s,border-color .5s"></div><div class="pre" style="left:328px;top:198px;width:180px;height:120px"></div><div class="info" style="left:332px;top:324px"></div><div class="ths" style="left:184px;top:236px;flex-direction:column"></div><input aria-label="Caption" placeholder="Write below it" style="left:332px;top:368px;width:176px;height:22px">`}}];
+opts.forEach(o=>{
+ const s=el(root,'section','opt'),t=el(s,'div','top',`<h2>${o.k}. ${o.n}</h2><p>${o.p}</p>`),re=el(t,'button','','Play again');
+ const box=el(s,'div','box'),st=el(box,'div','stage','<div class="doc"><i style="width:60%"></i><i></i><i style="width:90%"></i><i style="width:96%"></i><i style="width:40%"></i></div>');
+ const fit=()=>{const k=box.clientWidth/712;st.style.transform=`scale(${k})`;box.style.height=430*k+'px'};new ResizeObserver(fit).observe(box);fit();
+ const g=el(st,'div','','<svg class="g"><g filter="url(#goo)"></g></svg>').querySelector('g');
+ const W={},w=(n,r)=>{const e=document.createElementNS('http://www.w3.org/2000/svg','rect');g.append(e);W[n]={e,r,v:null,d:[0,0,0,0],to:null}};
+ w('edge',40);Object.keys(o.water).forEach(n=>w(n,o.R[n]));Object.keys(o.extra||{}).forEach(n=>w(n,30));F.forEach((f,i)=>w('f'+i,40));
+ const lay=el(st,'div','lay',o.lay()),T={},th=(n,e,far)=>{T[n]={e,v:null,d:[0,0,0,0],to:null}};
+ F.forEach((f,i)=>{const b=el(st,'button','el face',f[1]?f[0][0]:files[1][2]);b.setAttribute('aria-label','Send to '+f[0]);if(f[1])b.style.background=f[1];else b.firstChild.style.cssText='width:64px;height:64px';b.onclick=()=>step==1&&go(2);th('f'+i,b);th('n'+i,el(st,'div','el',`<div class="nm">${f[0]}</div>`))});
+ th('file',el(st,'div','el file',map));
+ const send=el(st,'button','el round milk',I[o.icon]);send.setAttribute('aria-label','Send');th('send',send);
+ const plus=el(st,'button','el round',I.plus);plus.setAttribute('aria-label','Add another file');th('plus',plus);
+ const out=el(st,'button','el round',I.x);out.style.background='none';out.setAttribute('aria-label','Cancel');out.onclick=()=>go(-1);th('out',out);
+ th('done',el(st,'div','el',`<div class="nm" style="font-size:14px">Sent to Maya</div>`));
+ let step=2,at=0,n=1,lo=1,raf=0,timers=[];
+ const show=()=>{lay.querySelector('.pre').innerHTML=files[at][2];lay.querySelector('.info').innerHTML=`<div class="t1">${files[at][0]}</div><div class="t2">${files[at][1]}</div>`;
+  const h=lay.querySelector('.ths');h.innerHTML='';if(n>1)for(let i=0;i<n;i++){const b=el(h,'button','th',files[i][2]);b.setAttribute('aria-label',files[i][0]);b.setAttribute('aria-pressed',i==at);b.onclick=()=>{at=i;show()}}};
+ plus.onclick=()=>{n=n%3+1;at=n-1;show()};
+ const aim=()=>{
+  const c=Math.min(step,2),S=(n,v)=>{const x=W[n]||0;x.to=v};
+  S('edge',step==-1?shared.edge[0]:step==0?shared.edge[1]:shared.edge[2]);
+  const hid=[690,200,30,30];
+  Object.entries(o.water).forEach(([k,v])=>S(k,step==2?v:step>2?o.gone[k]:hid));Object.entries(o.extra||{}).forEach(([k,v])=>S(k,step==2?v:hid));
+  F.forEach((f,i)=>{const p=spots[i],on=step==1,mine=i==0&&step>=2;S('f'+i,on?[p[0]-42,p[1]-42,84,84]:hid);
+   const back=step==3&&o.k=='B';
+   T['f'+i].to=on?[...p,1,1]:mine&&!back?[...o.face,1]:[705,215,.2,0];T['f'+i].e.disabled=!on;T['n'+i].to=on?[p[0],p[1]+42,1,1]:[705,250,.4,0]});
+  T.file.to=step==-1?shared.file[0]:step==0?shared.file[1]:shared.file[2];
+  T.send.to=step==2?[...o.send,1,1]:step==3&&!o.stay?[o.face[0],o.face[1],.2,0]:[...o.send,.4,step==3&&o.stay?1:0];T.send.e.disabled=step!=2;
+  T.plus.to=[...o.plus,step==2?1:.3,step==2?1:0];T.plus.e.disabled=step!=2;
+  T.out.to=[...o.out,step==2?1:.3,step==2?1:0];T.out.e.disabled=step!=2;const inp=lay.querySelector('input');inp.style.opacity=step==3&&!inp.value?0:1;
+  T.done.to=o.k=='A'?[356,step==3?114:100,1,step==3?1:0]:o.k=='B'?[610,step==3?206:206,1,step==3?1:0]:[356,430,1,0];
+  lo=step==2||(step==3&&o.stay)?1:0;lay.style.transition=lo?'opacity .3s .22s':'opacity .14s';lay.style.opacity=lo;lay.inert=step!=2;
+  const un=lay.querySelector('.un');if(un){un.style.background=step==3?'#7fb3c44d':'#ffffff14';un.style.borderColor=step==3?'#ffffff00':'#ffffffa6'}
+  send.innerHTML=I[step==3&&o.stay?'ok':o.icon];
+ };
+ const draw=(jump)=>{let mv=0;const dt=1/60;[...Object.values(W),...Object.values(T)].forEach(x=>{if(!x.v||jump){x.v=[...x.to];x.d=[0,0,0,0]}
+   else x.v=x.v.map((v,i)=>{const k=150,c=19;x.d[i]+=((x.to[i]-v)*k-x.d[i]*c)*dt;const y=v+x.d[i]*dt;if(Math.abs(x.to[i]-y)>.002||Math.abs(x.d[i])>.02)mv=1;return y})});
+  Object.values(W).forEach(({e,v,r})=>{const ww=Math.max(1,v[2]),h=Math.max(1,v[3]);e.setAttribute('x',v[0]);e.setAttribute('y',v[1]);e.setAttribute('width',ww);e.setAttribute('height',h);e.setAttribute('rx',Math.min(r,ww/2,h/2))});
+  Object.values(T).forEach(({e,v})=>{e.style.transform=`translate(${v[0]}px,${v[1]}px) scale(${Math.max(0,v[2])})`;e.style.opacity=Math.max(0,Math.min(1,v[3]));e.style.visibility=v[3]<.02?'hidden':'visible'});return mv};
+ const run=()=>{cancelAnimationFrame(raf);const f=()=>{if(draw(calm))raf=requestAnimationFrame(f)};f()};
+ const go=x=>{timers.forEach(clearTimeout);timers=[];step=x;aim();run()};
+ const play=()=>{n=1;at=0;show();lay.querySelector('input').value='';go(-1);draw(true);[[0,500],[1,1300],[2,2700]].forEach(([a,b])=>timers.push(setTimeout(()=>{step=a;aim();run()},b)))};
+ send.onclick=()=>go(3);re.onclick=play;show();aim();draw(true);
+ const q=new URLSearchParams(location.search).get('s')??window.STEP;if(q!=null){step=+q;aim();draw(true)}
+});
+</script></body></html>

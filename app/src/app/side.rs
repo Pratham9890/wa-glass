@@ -35,13 +35,20 @@ pub struct Side {
     over: Spring,
     /// Dragged: where it started, from the mouse to its middle, and moved.
     hold: Option<(Vec2, Vec2, bool)>,
-    at: Vec2,
+    pub at: Vec2,
     /// The middle of chats that float.
     spots: HashMap<usize, Vec2>,
     /// Chats in an edge: at the right one, and how far down.
     pub tucked: HashMap<usize, (bool, f32)>,
     /// Shows itself, to measure how fast it is: the next step.
     pub show: Option<usize>,
+    /// Minimized while you are in a call: only that is left, at the top of
+    /// the screen. Whether it was in side mode before.
+    pub up: Option<bool>,
+    /// How far everything else has gone for that.
+    pub hush: Spring,
+    /// Another window has the keyboard since.
+    gave: bool,
 }
 
 impl Side {
@@ -49,7 +56,7 @@ impl Side {
         let right = shell.settings.get("side").is_none_or(|s| s.starts_with('r'));
         let y = shell.settings.read("side height").unwrap_or(0.5);
         let rest = Spring::new(0.0);
-        Self { right, y, open: false, t: rest, over: rest, hold: None, at: Vec2::ZERO, spots: HashMap::new(), tucked: HashMap::new(), show: None }
+        Self { right, y, open: false, t: rest, over: rest, hold: None, at: Vec2::ZERO, spots: HashMap::new(), tucked: HashMap::new(), show: None, up: None, hush: rest, gave: false }
     }
     pub fn clear(&mut self) {
         self.spots.clear();
@@ -127,11 +134,14 @@ impl Pools {
         Rect::from_min_size(vec2(x, mid - h * 0.5), vec2(STRIP, h))
     }
     fn edge_drop(&self, area: Rect) -> Rect {
-        let half = DROP * 0.5;
+        let size = DROP + 40.0 * self.hand.swell.value;
+        let half = size * 0.5;
         let y = (area.min.y + self.side.y * area.height()).clamp(area.min.y + half + 12.0, area.max.y - half - 12.0);
         let inside = half - BEYOND + 9.0 * self.side.over.value;
         let x = if self.side.right { area.max.x - inside } else { area.min.x + inside };
-        Rect::from_center_size(vec2(x, y), Vec2::splat(DROP))
+        // Beyond the edge while the pool with files stands there.
+        let x = if !self.hand.hides { x } else if self.side.right { area.max.x + DROP } else { area.min.x - DROP };
+        Rect::from_center_size(vec2(x, y), Vec2::splat(size))
     }
 
     pub(super) fn aside_ends(&mut self, ctx: &mut Context, shell: &mut Shell) {
@@ -142,7 +152,7 @@ impl Pools {
         ctx.request_repaint();
     }
 
-    fn strip_open(&mut self, on: bool) {
+    pub(super) fn strip_open(&mut self, on: bool) {
         self.side.open = on;
         if !on {
             self.find_close();
@@ -152,9 +162,62 @@ impl Pools {
         self.dirty = true;
     }
 
+    /// Minimized while you are in a call: the window pours up into the call at
+    /// the top of the screen, and comes back out of it.
+    fn put_down(&mut self, ctx: &mut Context, shell: &mut Shell) {
+        let asked = std::mem::take(&mut ctx.put_down);
+        ctx.stays_up = self.line.on() && shell.sees();
+        match self.side.up {
+            None if asked && ctx.stays_up => {
+                let was = shell.side_there();
+                if !was {
+                    shell.go_aside(ctx);
+                }
+                (self.side.up, self.side.gave) = (Some(was), false);
+                self.call_shrinks(ctx);
+                self.drag = None;
+                ctx.set_focus(None);
+            }
+            None => {}
+            Some(was) if !self.called() && !self.line.there() => {
+                // Hung up: now it is minimized like any other window.
+                self.side.up = None;
+                ctx.host_commands.push(HostCommand::Minimize);
+                if !was {
+                    ctx.host_commands.push(HostCommand::Side(false));
+                }
+            }
+            // Its button in the taskbar was clicked, or it was called back
+            // from the tray.
+            Some(_) if asked || (self.side.gave && ctx.input.focused && !ctx.input.pointer.is_some_and(|p| p.y < ctx.screen.min.y + 130.0 && (p.x - ctx.screen.center().x).abs() < 220.0)) => self.pick_up(ctx, shell),
+            Some(_) => {
+                if !self.side.gave && self.side.hush.value > 0.98 {
+                    glass_kit::win::give_way(shell.window);
+                    self.side.gave = true;
+                    ctx.input.focused = false;
+                }
+            }
+        }
+        let up = self.side.up.is_some();
+        let tuning = if up { Tuning::new(0.12, 1.0) } else { Tuning::new(0.36, 1.0) };
+        if self.side.hush.step(up as u8 as f32, ctx.tuning(tuning), ctx.dt * shell.pace) {
+            ctx.request_repaint();
+        }
+    }
+
+    /// The window comes back from being only a call.
+    pub(super) fn pick_up(&mut self, ctx: &mut Context, shell: &mut Shell) {
+        if self.side.up.take() == Some(false) {
+            shell.come_back(ctx);
+        }
+        self.dirty = true;
+        ctx.request_repaint();
+    }
+
     /// Before anything moves: whether there is a window, and where the sheet
     /// goes.
     pub(super) fn side_on(&mut self, ctx: &mut Context, shell: &mut Shell) {
+        self.put_down(ctx, shell);
         if let Some(n) = self.side.show {
             ctx.request_repaint();
             if ctx.time > 1.0 + n as f64 * 0.6 {
@@ -171,13 +234,14 @@ impl Pools {
         }
         if let Some(off) = shell.shifted.take() {
             self.flow.shift(off);
+            self.line.shift(off);
             self.sheet.shift(off);
             self.thumbs.values_mut().for_each(|r| *r = r.translate(off));
             self.field_at.iter_mut().for_each(|p| *p += off);
             self.body = shell.body;
             self.drag = None;
             self.dirty = true;
-            if shell.side_there() {
+            if shell.side_there() && self.side.up.is_none() {
                 self.shown.full = None;
                 self.unphoto();
                 self.side.open = false;
@@ -191,6 +255,15 @@ impl Pools {
             self.flow.side = None;
             return;
         }
+        // Up through the edge, where the call hangs. What was open keeps its
+        // place meanwhile, and is only not drawn.
+        if self.side.up.is_some() {
+            let s = ctx.screen;
+            let goal = Rect::from_center_size(vec2(s.center().x, s.min.y - 40.0), vec2(146.0, 48.0));
+            let body = if self.side.up == Some(false) { shell.home(ctx) } else { shell.body };
+            shell.side_goal = Some((goal, 24.0, body));
+            return;
+        }
         // Linking a phone needs a window.
         if self.login.panel.on {
             self.aside_ends(ctx, shell);
@@ -202,8 +275,9 @@ impl Pools {
         if moving {
             ctx.request_repaint();
         }
+        self.hand_on(ctx, shell);
         let (strip, drop) = (self.strip(area), self.edge_drop(area));
-        let (goal, round) = if self.side.open { (strip, 34.0) } else { (drop, DROP * 0.5) };
+        let (goal, round) = if self.side.open { (strip, 34.0) } else { (drop, drop.width() * 0.5) };
         let goal = match self.side.hold {
             Some((_, off, true)) => Rect::from_center_size(ctx.input.pointer.unwrap_or(self.side.at) + off, goal.size()),
             _ => goal,
@@ -332,7 +406,7 @@ impl Pools {
                     shell.settings.set("side", if self.side.right { "right" } else { "left" });
                     shell.settings.set("side height", self.side.y);
                     self.dirty = true;
-                } else if small && hit.released {
+                } else if small && hit.released && !self.hand.on() {
                     self.strip_open(true);
                 }
             }
@@ -341,7 +415,7 @@ impl Pools {
             self.strip_open(true);
         }
 
-        let gone = (1.0 - t * 2.5).clamp(0.0, 1.0) * (1.0 - smoothstep(DROP * 1.3, DROP * 2.2, r.width().max(r.height())));
+        let gone = (1.0 - t * 2.5).clamp(0.0, 1.0) * (1.0 - smoothstep(DROP * 1.3, DROP * 2.2, r.width().max(r.height()) - 40.0 * self.hand.swell.value));
         if small && let Some(n) = ctx.access_node(id, Role::Button, r, layer) {
             n.label("Open WA Glass");
         }

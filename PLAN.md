@@ -247,7 +247,6 @@ through, because the library has none.
 
 - screen sharing: comes later
 - choosing who sees your status: the library only reads that list, so it is changed on the phone
-- searching channels by name: the library has no call for it, a channel is found by its address
 
 Planned but only partly there (found on 29 December 2026 by going through this list line by line):
 
@@ -257,6 +256,12 @@ Planned but only partly there (found on 29 December 2026 by going through this l
 
 Fixed then: the menu, and so deleting, did not come on photos, videos, stickers and files; video calls could not be started
 in side mode. **Small call:** hides as a notch in the upper edge, comes out under the mouse or at a click (a setting).
+
+**Minimized while you are in a call:** the window pours up into the call at the top of the screen, which hides as its notch.
+A click makes it a window again, hanging up leaves it minimized. **A file at the edge (side mode):** held over the drop it
+brings out the people you wrote with last and a search. Let go on somebody or on the drop, a pool grows out of the edge
+(design B of `concepts/send.html`, chosen by the user) with a preview, a caption, "+" and Send. The faces on its rim open
+the list to change who gets it, one or several. Nothing is ever sent before Send is clicked.
 
 The settings are drops around your own, and each opens into a pool where things are moved instead of ticked, as in
 `concepts/settings.html` (built on 28 December 2026, they replaced a list). To delete files from this PC you open a

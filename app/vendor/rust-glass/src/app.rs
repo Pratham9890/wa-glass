@@ -260,6 +260,10 @@ struct Host<A: App> {
     /// Where the pointer was last seen, in pixels of the window.
     last_pointer: Option<winit::dpi::PhysicalPosition<f64>>,
     redraw: bool,
+    /// Minimized, although something has to stay: it is brought back.
+    lift: bool,
+    /// Files are held over the window.
+    files: bool,
     was_animating: bool,
     error: Option<String>,
     /// When the app asked for a frame with `request_repaint_after`.
@@ -291,6 +295,8 @@ pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
         clipboard: None,
         last_pointer: None,
         redraw: true,
+        lift: false,
+        files: false,
         was_animating: false,
         error: None,
         wake_at: None,
@@ -375,7 +381,17 @@ impl<A: App> Host<A> {
         Ok(Live { window, gpu, surface, config, renderer, cursor: Cursor::Default, access, ime: None })
     }
 
+    /// Where the mouse is while it holds files: Windows tells no moves then.
+    fn held_at(&self) -> Option<crate::Vec2> {
+        let l = self.live.as_ref()?;
+        let (p, o) = (float::pointer()?, l.window.inner_position().ok()?);
+        let at = self.float.as_ref().map_or((0, 0), |f| f.at);
+        let ppp = l.window.scale_factor() as f32;
+        Some(vec2((p.0 - o.x - at.0) as f32, (p.1 - o.y - at.1) as f32) * (1.0 / ppp))
+    }
+
     fn frame(&mut self) {
+        self.ctx.files_over = if self.files { self.held_at() } else { None };
         let Some(live) = &mut self.live else { return };
         let PhysicalSize { width, height } = live.window.inner_size();
         if width == 0 || height == 0 {
@@ -846,7 +862,15 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                 }
                 self.events.push(Event::Focus(f));
             }
-            WindowEvent::DroppedFile(p) => self.app.file_dropped(&mut self.ctx, &p),
+            WindowEvent::HoveredFile(_) => self.files = true,
+            WindowEvent::HoveredFileCancelled => self.files = false,
+            WindowEvent::DroppedFile(p) => {
+                self.files = false;
+                self.ctx.files_over = self.held_at();
+                self.app.file_dropped(&mut self.ctx, &p);
+            }
+            // Minimized by the taskbar or a key: not all of it may go.
+            WindowEvent::Resized(_) if self.ctx.stays_up && self.live.as_ref().is_some_and(|l| l.window.is_minimized() == Some(true)) => self.lift = true,
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {}
             WindowEvent::Occluded(false) | WindowEvent::ThemeChanged(_) => {}
             _ => dirty = false,
@@ -862,6 +886,13 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
     }
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        if std::mem::take(&mut self.lift)
+            && let Some(l) = &self.live
+        {
+            float::show_quietly(&l.window);
+            self.ctx.put_down = true;
+            self.redraw = true;
+        }
         self.run_commands(el);
         let Some(live) = &mut self.live else { return };
         let now = Instant::now();
