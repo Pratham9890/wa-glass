@@ -12,7 +12,7 @@ use super::{Drag, Pools, flow, tap};
 
 /// The drop at the edge, and how much of it is beyond the edge.
 const DROP: f32 = 78.0;
-const BEYOND: f32 = 24.0;
+const BEYOND: f32 = 29.0;
 const STRIP: f32 = 236.0;
 /// The row of buttons at the top of the strip.
 pub const TOP: f32 = 62.0;
@@ -346,14 +346,14 @@ impl Pools {
             n.label("Open WA Glass");
         }
         if gone > 0.01 {
-            let c = r.center() + vec2(if self.side.right { -7.0 } else { 7.0 }, 0.0);
+            let c = r.center() + vec2(if self.side.right { -13.0 } else { 13.0 }, 0.0);
             let mut p = ctx.painter(layer, Rect::EVERYTHING);
             p.opacity = gone;
-            p.icon(c, 27.0, Icon::Chat, Color::WHITE);
+            p.icon(c, 24.0, Icon::Chat, Color::WHITE);
             let new = self.accounts().iter().map(|a| a.unread).sum::<u32>();
             if new > 0 {
                 let l = ctx.text.layout(&new.min(999).to_string(), &TextStyle::new(12.0).weight(Weight::Semibold));
-                let c = c + vec2(if self.side.right { -17.0 } else { 17.0 }, -19.0);
+                let c = c + vec2(if self.side.right { -13.0 } else { 13.0 }, -23.0);
                 let b = Rect::from_center_size(c, vec2((l.size.x + 12.0).max(20.0), 20.0));
                 let mut p = ctx.painter(layer, Rect::EVERYTHING);
                 p.opacity = gone;

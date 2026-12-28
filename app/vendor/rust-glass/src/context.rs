@@ -379,6 +379,8 @@ pub struct Context {
     hits: Vec<Hit>,
     prev_hits: Vec<Hit>,
     pub(crate) hovered: Option<Id>,
+    /// The layer of what the pointer is over.
+    hovered_layer: Option<usize>,
     scroll_target: [Option<Id>; 2],
     pub(crate) active: Option<Id>,
     pub(crate) focus: Option<Id>,
@@ -475,6 +477,7 @@ impl Context {
             hits: Vec::new(),
             prev_hits: Vec::new(),
             hovered: None,
+            hovered_layer: None,
             scroll_target: [None; 2],
             active: None,
             focus: None,
@@ -554,6 +557,7 @@ impl Context {
         std::mem::swap(&mut self.hits, &mut self.prev_hits);
         self.hits.clear();
         self.hovered = None;
+        self.hovered_layer = None;
         self.scroll_target = [None; 2];
         if let Some(p) = self.input.pointer {
             let key = |h: &Hit, i: usize| {
@@ -591,6 +595,7 @@ impl Context {
             }
             if let Some((_, h)) = best {
                 self.hovered = Some(h.id);
+                self.hovered_layer = Some(h.layer);
                 if self.input.pressed {
                     if h.sense != Sense::Hover {
                         self.active = Some(h.id);
@@ -935,6 +940,13 @@ impl Context {
     }
 
     // ----- input -----
+
+    /// WA Glass: the secondary button was pressed in `rect`, on whatever lies
+    /// there on this layer. For a menu that belongs to everything in `rect`,
+    /// also where a button in it takes the hover.
+    pub fn secondary_in(&self, rect: Rect, layer: usize) -> bool {
+        self.input.secondary_clicked && self.hidden == 0 && !self.ghost && self.hovered_layer == Some(layer) && self.input.pointer.is_some_and(|p| rect.contains(p))
+    }
 
     /// Registers `rect` on `layer` for input and returns what happened to it.
     /// Parts outside `clip` do not react. Only the topmost widget under the

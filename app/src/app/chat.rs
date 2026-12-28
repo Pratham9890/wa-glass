@@ -164,7 +164,7 @@ impl Pools {
         if !side && tap(&mut ui, id.with("full"), vec2(right, mid), 36.0, icon, &format!("{what}: {name}"), clear, white) {
             self.full(ui.ctx, shell, k);
         }
-        let calls = [(Icon::Video, "Video call", 420.0), (Icon::Phone, "Call", 380.0)];
+        let calls = [(Icon::Video, "Video call", if side { 370.0 } else { 420.0 }), (Icon::Phone, "Call", if side { 330.0 } else { 380.0 })];
         // The sign for muted stands right behind the name.
         let muted = self.chats[k].row.muted > talk::now();
         let count = calls.iter().filter(|c| wide > c.2).count() as f32;
@@ -379,9 +379,10 @@ impl Pools {
                     }
                 }
                 front |= p.clicked && !live;
-                if p.secondary_clicked && !quiet {
+                // Also on its photo, its file or a button in it, which lie above it.
+                if ui.ctx.secondary_in(hit, ui.layer) {
                     front |= !live;
-                    let on = Response { id: Id::new("message menu"), ..p };
+                    let on = Response { id: Id::new("message menu"), secondary_clicked: true, ..p };
                     menu = Some(Menu { k, m: m.m.clone(), from: self.words(row, r), on });
                 }
             }
@@ -694,6 +695,9 @@ impl Pools {
                 items.push((Icon::Download, "Save"));
             }
             return self.message_menu_of(ctx, shell, menu, items);
+        }
+        if menu.m.kind == Kind::Deleted {
+            return self.message_menu_of(ctx, shell, menu, vec![(Icon::Trash, "Delete for me")]);
         }
         if menu.m.due > 0 {
             items.clear();

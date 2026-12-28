@@ -75,6 +75,16 @@ fn second(s: &mut Shots<Pools>) -> Result<(), String> {
     s.press_on("Send 2")?;
     s.film_with("they are sent", 12, 2)?;
     s.save("photo and file sent")?;
+    // The menu comes on every kind of message, wherever it is clicked.
+    for what in ["Photo: From the ridge", "Open AGENTS.md"] {
+        s.right_click_on(what)?;
+        expect(s.find("Delete for me").is_some() && s.find("Delete for everyone").is_some(), "a photo and a file can be deleted")?;
+        if what.starts_with("Photo") {
+            s.save("menu of a photo")?;
+        }
+        s.key(Key::Escape);
+        s.rest();
+    }
     expect(s.app().chats[0].messages.iter().rev().take(2).map(|m| m.kind).eq([Kind::File, Kind::Photo]), "both are there")?;
 
     // Words in messages.
@@ -353,16 +363,35 @@ fn fourth(s: &mut Shots<Pools>) -> Result<(), String> {
     let at = s.find("Message everyone").ok_or("no field")?.center();
     let up = |s: &mut Shots<Pools>, by: f32| s.scroll(at.x, at.y - 200.0, by);
     let (mut last, mut n) = (String::new(), 0);
+    let mut asked = std::collections::BTreeSet::new();
+    let k = s.app().chat_of("Sunday climbers").ok_or("no group")?;
+    let all = s.app().chats[k].messages.iter().filter(|m| m.id.starts_with("kind "));
+    let names: Vec<(String, String)> = all.map(|m| (m.id.clone(), if m.text.is_empty() { m.brief() } else { m.text.clone() })).collect();
     while n < 9 {
         up(s, -430.0);
         s.point(40.0, 300.0);
         s.save(&format!("kinds {n}"))?;
+        // Each has a menu, also on a picture, a film or a button in it.
+        for (id, what) in &names {
+            let list = Rect { min: vec2(at.x - 400.0, 150.0), max: vec2(at.x + 400.0, at.y - 60.0) };
+            let nodes = s.ctx().access_nodes().into_iter().filter(|n| &n.label == what && list.contains(n.rect.center()));
+            let places: Vec<Vec2> = nodes.map(|n| n.rect.center()).collect();
+            for p in places {
+                s.right_click(p.x, p.y);
+                let menu = s.find("Delete for me").is_some();
+                s.key(Key::Escape);
+                s.rest();
+                expect(menu, &format!("{what} has a menu"))?;
+                asked.insert(id.clone());
+            }
+        }
         let here = s.find("When do we go").map_or(String::new(), |r| format!("{r:?}"));
         if !here.is_empty() && here == last {
             break;
         }
         (last, n) = (here, n + 1);
     }
+    expect(asked.len() * 2 > names.len(), &format!("most were asked: {} of {}", asked.len(), names.len()))?;
 
     s.with(|a, ctx, shell| a.go_to(ctx, shell, "Sunday climbers", "kind 13"));
     until(s, "The round film", |a| a.moves("kind 13"))?;
@@ -1546,6 +1575,7 @@ fn side(s: &mut Shots<Pools>) -> Result<(), String> {
     s.press_on("Dad")?;
     s.rest();
     s.save("two floating chats")?;
+    expect(s.find("Video call Dad").is_some(), "a video call can start here")?;
     let most = if small { 1 } else { 2 };
     expect(s.app().shown.open.len() == most, "as many as fit float")?;
     s.click_on("Message Dad")?;
