@@ -427,7 +427,7 @@ impl GlassApp for Pools {
             side: side::Side::new(shell),
             blocked: HashSet::new(),
             trash: Vec::new(),
-            line: call::OnCall::new(ctx),
+            line: call::OnCall::new(ctx, if shell.settings.get("call notch").is_some_and(|s| s == "click") { call::Notch::Click } else { call::Notch::Point }),
             walls: theme::Walls::new(ctx),
             alive: made_up && !shell.testing && !play,
             plans: Vec::new(),

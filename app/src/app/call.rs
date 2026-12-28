@@ -26,6 +26,19 @@ const FLOATS: f64 = 3.0;
 const RED: Color = Color::hex(0xe0564a);
 const CHEERS: [&str; 6] = ["👍", "❤️", "😂", "😮", "👏", "🎉"];
 const SMALL: Vec2 = vec2(312.0, 62.0);
+/// The notch the small call hides in, and how much of it is beyond the edge.
+const NOTCH: Vec2 = vec2(146.0, 30.0);
+const HIDDEN: f32 = 18.0;
+/// It stays out so long after the mouse left, and after something happened.
+const STAY: f64 = 0.45;
+const LINGER: f64 = 2.6;
+
+/// What brings the small call out of its notch.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Notch {
+    Point,
+    Click,
+}
 
 type Film = Option<(ImageId, (u32, u32))>;
 
@@ -86,6 +99,12 @@ pub struct OnCall {
     pub full: bool,
     /// How far the small one has come out.
     t: Spring,
+    /// How far it has come out of its notch, until when it stays, and whether
+    /// a click brought it.
+    out: Spring,
+    until: f64,
+    asked: bool,
+    pub notch: Notch,
     moved: Vec2,
     cheers: bool,
     jobs: Jobs<()>,
@@ -96,8 +115,8 @@ pub struct OnCall {
 }
 
 impl OnCall {
-    pub fn new(ctx: &Context) -> Self {
-        Self { panel: Panel::default(), now: None, turn: 0, small: false, full: false, t: Spring::new(0.0), moved: Vec2::ZERO, cheers: false, jobs: Jobs::new(ctx), bell: None, wants: None }
+    pub fn new(ctx: &Context, notch: Notch) -> Self {
+        Self { out: Spring::new(1.0), until: 0.0, asked: false, notch, panel: Panel::default(), now: None, turn: 0, small: false, full: false, t: Spring::new(0.0), moved: Vec2::ZERO, cheers: false, jobs: Jobs::new(ctx), bell: None, wants: None }
     }
     pub fn on(&self) -> bool {
         self.now.as_ref().is_some_and(|n| !matches!(n.stage, Stage::Over(_)))
@@ -501,6 +520,9 @@ impl Pools {
             *b += (l - *b) * (1.0 - (-ctx.dt * speed).exp());
         }
         let over = matches!(c.stage, Stage::Over(_));
+        if matches!(c.stage, Stage::Dials | Stage::Rings | Stage::Outside) {
+            self.line.until = self.line.until.max(ctx.time + 0.8);
+        }
         if over && ctx.time - c.since >= BYE {
             self.line.panel.close();
             self.line.small = false;
@@ -550,7 +572,11 @@ impl Pools {
                 self.page_open(Page::Bring, spot);
                 ctx.request_repaint();
             }
-            Act::Small => self.line.small = true,
+            Act::Small => {
+                self.line.small = true;
+                // It is seen before it hides, so everybody knows where it is.
+                self.line.until = ctx.time + LINGER;
+            }
             Act::Large if self.lock.on => {}
             Act::Large => {
                 self.line.small = false;
@@ -888,37 +914,65 @@ impl Pools {
         if t < 0.004 {
             return;
         }
+        let time = ctx.time;
+        let edge = if shell.side() { ctx.screen } else { shell.sheet_at };
+        // Out of the way it is a notch in the edge, and drops down to be used.
+        let out = self.notch_out(ctx, shell, edge, spot, on);
+        let o = self.line.out.value;
+        let rest = Rect::from_min_size(vec2(spot.center().x - NOTCH.x * 0.5, edge.min.y - HIDDEN), NOTCH + vec2(0.0, HIDDEN));
         let Some(c) = &self.line.now else { return };
-        let wide = lerp(SMALL.y, SMALL.x, smoothstep(0.2, 1.0, t) + (t - 1.0).max(0.0));
-        let r = Rect::from_center_size(vec2(spot.center().x, lerp(spot.center().y - 90.0, spot.center().y, t)), vec2(wide, SMALL.y));
+        let come = smoothstep(0.0, 1.0, t) + (t - 1.0).max(0.0);
+        let size = vec2(lerp(rest.width(), SMALL.x, o) * lerp(0.4, 1.0, come), lerp(rest.height(), SMALL.y, o));
+        let r = Rect::from_center_size(vec2(spot.center().x, lerp(rest.center().y, spot.center().y, o) - (1.0 - t) * 60.0), size);
         let id = Id::new("small call");
         let layer = ctx.layer(id, Order::Window);
         let mut m = shell.tune.control();
         m.blur += 5.0;
-        let mut g = Glass::new(r, Corner::Capsule, m).presence(smoothstep(0.0, 0.3, t));
-        g.shapes[0].tint = Some(DARK.alpha(0.72));
+        let tint = Some(DARK.alpha(0.72));
+        // It hangs on the edge like water, and lets go on its way down.
+        let neck = glass_kit::shell::brim(edge, r.center().x, r.width());
+        let shapes = vec![GlassShape::new(r, Corner::Radius(lerp(16.0, SMALL.y * 0.5, o).min(r.height() * 0.5))).tint(tint), neck.tint(tint).join(18.0)];
+        let mut g = Glass::group(shapes, m).presence(smoothstep(0.0, 0.3, t));
+        g.each = true;
         ctx.prepare_glass(id, &mut g, false);
-        ctx.painter(layer, Rect::EVERYTHING).glass(&g);
+        ctx.painter(layer, edge).glass(&g);
         let mut ui = Ui::new(ctx, layer, id.with("ui"), r);
         ui.surface = Surface::Glass { dark: 1.0 };
-        ui.clip = r.shrink(1.0);
+        ui.clip = r.shrink(1.0).intersect(edge);
         ui.enabled = on;
+        let ready = o > 0.6;
         let hit = ui.interact(id.with("larger"), r, Sense::Click);
         ui.ctx.focusable(id.with("larger"));
-        if let Some(n) = ui.access(id.with("larger"), Role::Button, r) {
-            n.label("Make the call large");
+        if let Some(n) = ui.access(id.with("larger"), Role::Button, r.intersect(edge)) {
+            n.label(if ready { "Make the call large" } else { "Show the call" });
         }
         if hit.hovered {
             ui.ctx.cursor = Cursor::Pointer;
         }
         if hit.clicked {
-            *act = Act::Large;
+            if ready {
+                *act = Act::Large;
+            } else {
+                self.line.until = time + LINGER;
+                self.line.asked = true;
+                ui.ctx.request_repaint();
+            }
+        }
+        if out != ready {
+            ui.ctx.request_repaint();
+        }
+        let whole = ui.opacity;
+        if o < 0.5 {
+            ui.opacity = whole * (1.0 - o * 2.2).clamp(0.0, 1.0) * smoothstep(0.5, 1.0, t);
+            self.notch_face(&mut ui, r);
+            return;
         }
         let (color, letter, image, name) = self.call_face(&c.who);
         // Nobody is shown while the app is locked.
         let hide = self.lock.on;
         let name = if hide { "Call".into() } else if c.who.is_empty() { c.name.clone() } else { name };
         let f = Rect::from_center_size(vec2(r.min.x + 31.0, r.center().y), Vec2::splat(44.0));
+        ui.opacity = whole * ((o - 0.5) * 3.0).clamp(0.0, 1.0);
         halo(&mut ui, f.center(), 44.0, c.breath[1] * 0.6, color);
         match c.guests.iter().find_map(|g| g.film).filter(|_| !hide) {
             Some((i, (w, h))) => ui.painter().image(f, Corner::Capsule, i, cover(w as f32 / h.max(1) as f32, f), Color::WHITE),
@@ -928,8 +982,9 @@ impl Pools {
             }
             None => face(&mut ui, f, color, &letter, image, 1.0),
         }
-        ui.opacity = smoothstep(0.55, 1.0, t);
-        let room = r.width() - 66.0 - 104.0;
+        ui.opacity = smoothstep(0.55, 1.0, t) * ((o - 0.6) * 3.0).clamp(0.0, 1.0);
+        ui.enabled = on && ready;
+        let room = SMALL.x - 66.0 - 104.0;
         let a = fit(&mut ui, &name, &TextStyle::new(14.5).weight(Weight::Semibold), room);
         let says = c.says(ui.ctx.time);
         let b = fit(&mut ui, &says, &TextStyle::new(12.5), room);
@@ -943,6 +998,65 @@ impl Pools {
         let (back, ink) = if c.muted { (MILK, INK) } else { (Color::white(0.16), Color::WHITE) };
         if tap(&mut ui, id.with("mute"), at - vec2(47.0, 0.0), 40.0, if c.muted { Icon::MicOff } else { Icon::Mic }, if c.muted { "Unmute yourself" } else { "Mute yourself" }, back, ink) {
             *act = Act::Mute;
+        }
+    }
+
+    /// Whether the small call is out, or only its notch in the edge: it comes
+    /// out under the mouse or at a click, and when something happens.
+    fn notch_out(&mut self, ctx: &mut Context, shell: &Shell, edge: Rect, spot: Rect, on: bool) -> bool {
+        let Some(c) = &self.line.now else { return false };
+        let o = self.line.out.value;
+        let over = matches!(c.stage, Stage::Over(_));
+        // The whole way between the edge and it, so it never flees from the mouse.
+        let half = lerp(NOTCH.x, SMALL.x, o.clamp(0.0, 1.0)) * 0.5 + 6.0;
+        let low = lerp(edge.min.y + NOTCH.y, spot.max.y, o.clamp(0.0, 1.0)) + 6.0;
+        let zone = Rect { min: vec2(spot.center().x - half, edge.min.y), max: vec2(spot.center().x + half, low) };
+        let here = on && ctx.input.pointer.is_some_and(|p| zone.contains(p));
+        let asks = here && (self.line.asked || self.line.notch == Notch::Point);
+        if asks {
+            self.line.until = self.line.until.max(ctx.time + STAY);
+        } else if ctx.time > self.line.until {
+            self.line.asked = false;
+        }
+        let keys = ctx.shows_focus(Id::new("small call").with("larger"));
+        let out = over || keys || ctx.time < self.line.until;
+        if on && !over && ctx.time < self.line.until && !here {
+            ctx.request_repaint_after(Duration::from_secs_f64(self.line.until - ctx.time + 0.01));
+        }
+        let tuning = if out { Tuning::new(0.40, 0.74) } else { Tuning::new(0.34, 0.88) };
+        if self.line.out.step(out as u8 as f32, ctx.tuning(tuning), ctx.dt * shell.pace) {
+            ctx.request_repaint();
+        }
+        out
+    }
+
+    /// What the notch says: who, how long, and whether you are heard.
+    fn notch_face(&self, ui: &mut Ui, r: Rect) {
+        let Some(c) = &self.line.now else { return };
+        let y = r.max.y - NOTCH.y * 0.5;
+        let (color, letter, image, _) = self.call_face(&c.who);
+        let f = Rect::from_center_size(vec2(r.min.x + 17.0, y), Vec2::splat(20.0));
+        if self.lock.on || c.who.is_empty() {
+            ui.painter().icon(f.center(), 15.0, Icon::Phone, Color::WHITE);
+        } else {
+            face(ui, f, color, &letter, image, 1.0);
+        }
+        let says = c.says(ui.ctx.time);
+        let l = fit(ui, &says, &TextStyle::new(12.5).weight(Weight::Semibold), r.width() - 66.0);
+        ui.painter().text(vec2(r.center().x - l.size.x * 0.5, y - l.size.y * 0.5), &l, Color::WHITE);
+        let at = vec2(r.max.x - 18.0, y);
+        if c.muted {
+            ui.painter().icon(at, 14.0, Icon::MicOff, Color::hex(0xff9a90));
+            return;
+        }
+        // Three drops of water that rise with the voices.
+        let t = ui.ctx.time as f32;
+        let loud = c.breath[0].max(c.breath[1]).min(1.0);
+        for n in 0..3 {
+            let sway = 0.7 + 0.3 * (t * 9.0 + n as f32 * 2.1).sin();
+            let h = 3.5 + 9.5 * loud * sway * if n == 1 { 1.0 } else { 0.7 };
+            let at = at + vec2((n as f32 - 1.0) * 5.5, 0.0);
+            ui.painter().fill(Rect::from_center_size(at, vec2(3.5, h)), Corner::Capsule, Color::white(0.92));
         }
     }
 

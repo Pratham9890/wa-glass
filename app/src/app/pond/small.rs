@@ -2,6 +2,7 @@
 //! glass, and the keys.
 
 use super::*;
+use crate::app::call::Notch;
 use crate::app::form;
 use crate::app::list::What;
 use crate::app::lock::{AFTER, How};
@@ -204,7 +205,7 @@ impl Pools {
             b.key = names[n];
             let mut hit = None;
             for (k, (id, name, on)) in std::iter::once(("", "Windows default", none)).chain(all[n].iter().map(|d| (d.id.as_str(), d.name.as_str(), d.id == now))).take(5).enumerate() {
-                let at = b.at(x - 88.0, 231.0 + 24.0 * k as f32);
+                let at = b.at(x - 88.0, 229.0 + 20.5 * k as f32);
                 if b.chip_at(&crate::notify::cut(name, 25), at, 0.0, Some(on)).0 {
                     hit = Some(id.to_string());
                 }
@@ -216,6 +217,17 @@ impl Pools {
         }
         if let Some(e) = tried.problem {
             pond.say = e;
+        }
+        // The small call at the top.
+        let at = b.at(62.0, 335.0);
+        let mut x = at.x + b.words("Small call opens", at, b.size(13.5), Weight::Semibold, Color::WHITE, 0.0) + b.px(16.0);
+        for (what, name) in [(Notch::Point, "When I point at it"), (Notch::Click, "When I click it")] {
+            let (hit, wide) = b.chip_at(name, vec2(x, at.y), 0.0, Some(self.line.notch == what));
+            x += wide + b.px(14.0);
+            if hit {
+                self.line.notch = what;
+                shell.settings.set("call notch", if what == Notch::Click { "click" } else { "point" });
+            }
         }
         false
     }

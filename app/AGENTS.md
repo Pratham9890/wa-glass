@@ -27,7 +27,7 @@ rust-glass, no web page. Notes for whoever works on it next, human or AI.
     is empty: use the `pond` that is handed in. Files are deleted, and the account is logged out, only by a button that
     is held until it is full (`Board::held`), never by a pull or a click.
   - `paint.rs` changing a photo. `round.rs` round videos. `theme.rs` colors and pictures of chats.
-  - `calls.rs` calls that were. `ring.rs` somebody calls. `call.rs` the call that is on. `gear.rs` its microphone,
+  - `calls.rs` calls that were. `ring.rs` somebody calls. `call.rs` the call that is on; small it hides as a notch in the upper edge (`notch_out`). `gear.rs` its microphone,
     speaker, camera and pictures, on threads of its own.
   - `chosen.rs` ticking several messages and what is done with them, handing them on, who has seen a message.
   - `tell.rs` tray, notifications, the number in the taskbar.
@@ -90,4 +90,7 @@ versions are in git: make no backup folders.
   glass with a smooth, stepped edge (the look the user chose, `concepts/messages.html`), yours is brighter and has a tint, reactions grow out of a message, the bead beside your last one tells how far it has come. Every message draws only up
   to the middle of the gap to the next one, so clear bodies never lie on top of each other. `Row::body` is its place
   without the name above it. Emoji alone and photos without words have no body.
+- What stands at an edge grows out of it: `shell::rim` and `shell::brim` are water just beyond the edge that a drop or the
+  notch runs together with. Never a plain circle at the edge.
+- A menu for a message has to come wherever it is clicked, also on a photo or button in it: `Context::secondary_in`.
 - After every change: `cargo check`, then `--shots`, then look. Say what was not tested.

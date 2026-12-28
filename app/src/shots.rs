@@ -1087,6 +1087,27 @@ fn ninth(s: &mut Shots<Pools>) -> Result<(), String> {
     s.film_with("the call gets small", 12, 2)?;
     s.wait(0.5);
     s.save("a small call above the chats")?;
+    s.point(30.0, 300.0);
+    s.wait(3.0);
+    expect(s.find("Show the call").is_some(), "it hides in the edge")?;
+    s.save("a call in the notch")?;
+    let at = s.find("Show the call").ok_or("no notch")?.center();
+    s.point(at.x, at.y);
+    s.film_with("the call comes out of the notch", 12, 2)?;
+    s.wait(0.6);
+    expect(s.find("Make the call large").is_some(), "the mouse brings it out")?;
+    s.point(30.0, 300.0);
+    s.film_with("and goes back into it", 16, 3)?;
+    s.wait(1.0);
+    // Only a click brings it.
+    s.app().line.notch = crate::app::call::Notch::Click;
+    s.point(at.x, at.y);
+    s.wait(1.0);
+    expect(s.find("Show the call").is_some(), "the mouse alone does nothing")?;
+    s.press(at.x, at.y);
+    s.wait(0.8);
+    expect(s.find("Make the call large").is_some(), "a click brings it out")?;
+    s.app().line.notch = crate::app::call::Notch::Point;
     // Somebody else calls meanwhile.
     s.with(|a, ctx, shell| {
         a.rings(shell, 0, "Sunday climbers".into(), "Ines".into(), "other".into(), true, true);
@@ -1184,6 +1205,13 @@ fn ninth(s: &mut Shots<Pools>) -> Result<(), String> {
     s.press_on("Collapse")?;
     s.wait(1.0);
     s.save("a call and only the drop")?;
+    let mid = s.ctx().screen.center();
+    s.point(mid.x, mid.y);
+    s.wait(3.2);
+    s.save("a notch at the top of the screen")?;
+    let at = s.find("Show the call").ok_or("no notch")?.center();
+    s.point(at.x, at.y);
+    s.wait(0.8);
     s.press_on("Hang up")?;
     s.rest();
     expect(s.app().line.now.is_none(), "it can be ended from there")?;

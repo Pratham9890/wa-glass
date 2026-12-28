@@ -171,6 +171,11 @@ pub fn rim(screen: Rect, at: Vec2, size: f32) -> GlassShape {
     GlassShape::new(Rect::from_center_size(vec2(x, at.y), half * 2.0), Corner::Radius(20.0))
 }
 
+/// The same at the upper edge of `area`, for something `wide` that hangs there.
+pub fn brim(area: Rect, x: f32, wide: f32) -> GlassShape {
+    GlassShape::new(Rect { min: vec2(x - wide * 0.5 - 14.0, area.min.y - 62.0), max: vec2(x + wide * 0.5 + 14.0, area.min.y - 2.0) }, Corner::Radius(12.0))
+}
+
 impl Shell {
     fn new(folder: PathBuf, testing: bool) -> Self {
         let settings = Settings::open(&folder);
