@@ -8,6 +8,9 @@ use glass_kit::prelude::*;
 const HEAD: f32 = 88.0;
 /// A drop sits this far above the edge of its chat.
 pub const RISE: f32 = 44.0;
+/// Its middle, from the left edge of its chat: as far as it is large, so the
+/// edge of the glass follows it all around at the same distance.
+pub const INSET: f32 = HEAD * 0.5;
 /// The others start one after the other, like a ring in water: this many
 /// seconds later for every point of the design away from what was clicked.
 const LAG: f32 = 0.00016;
@@ -49,6 +52,17 @@ const BESIDE: [[f32; 3]; 13] = [
     [96.0, 588.0, 50.0],
     [196.0, 610.0, 42.0],
     [1110.0, 634.0, 34.0],
+];
+
+/// The same beside the calls.
+const CALLS: [[f32; 3]; 7] = [
+    [190.0, 262.0, 186.0],
+    [420.0, 196.0, 138.0],
+    [408.0, 404.0, 118.0],
+    [250.0, 462.0, 102.0],
+    [106.0, 486.0, 84.0],
+    [484.0, 552.0, 80.0],
+    [346.0, 590.0, 64.0],
 ];
 
 /// Who goes to which place beside an open chat: `out[slot]` is the place.
@@ -314,7 +328,7 @@ impl Blob {
         self.held = false;
         let card = Rect { min: r.min + vec2(0.0, RISE), max: r.max };
         let (c, s) = (card.center(), card.size());
-        let head = r.min + vec2(62.0, RISE);
+        let head = r.min + vec2(INSET, RISE);
         for (v, goal) in self.all().into_iter().zip([head.x, head.y, HEAD, c.x, c.y, s.x, s.y, 32.0, 1.0, 0.0]) {
             v.to(goal, wait);
         }
@@ -405,6 +419,8 @@ pub struct Flow {
     pub left: f32,
     /// What was opened or closed last: the others start from there outwards.
     origin: usize,
+    /// The calls are at the right, in the room that `aside` leaves for them.
+    pub calls: bool,
     /// The settings are open: everybody drifted off to the edges.
     pub apart: bool,
     /// The window is at the side of the screen.
@@ -464,7 +480,7 @@ fn middle(body: Rect, n: usize, count: usize) -> (Vec2, f32) {
 
 impl Flow {
     pub fn new(count: usize) -> Self {
-        Self { blobs: vec![Blob::default(); count], wide: vec![0.0; count], slot: (0..count).collect(), found: None, hidden: vec![false; count], finding: false, sought: false, drain: None, aside: 0.0, left: 0.0, origin: 0, apart: false, side: None }
+        Self { blobs: vec![Blob::default(); count], wide: vec![0.0; count], slot: (0..count).collect(), found: None, hidden: vec![false; count], finding: false, sought: false, drain: None, aside: 0.0, left: 0.0, origin: 0, calls: false, apart: false, side: None }
     }
 
     /// Makes room for more chats. New ones come last.
@@ -543,9 +559,19 @@ impl Flow {
             return self.arrange_side(shown, group, snap);
         }
         // A panel beside the people only pushes them together.
+        let whole = body;
         let body = if shown.open.is_empty() && shown.full.is_none() { Rect { min: body.min + vec2(self.left, 0.0), max: body.max - vec2(self.aside, 0.0) } } else { body };
         let scale = vec2(body.width() / DESIGN.x, body.height() / DESIGN.y);
         let q = scale.x.min(scale.y).clamp(if self.aside + self.left > 0.0 { 0.45 } else { 0.6 }, 1.35);
+        // The calls have places of their own, meant for the whole window.
+        let calls = self.calls && shown.open.is_empty();
+        let small = body;
+        let (body, scale, q) = if calls {
+            let scale = vec2(whole.width() / DESIGN.x, whole.height() / DESIGN.y);
+            (whole, scale, scale.x.min(scale.y).clamp(0.6, 1.35))
+        } else {
+            (body, scale, q)
+        };
         let at = |x: f32, y: f32| body.min + vec2(x * scale.x, y * scale.y);
         self.wide.fill(0.0);
         // Does one close now? Then the others wait a moment for it.
@@ -567,10 +593,10 @@ impl Flow {
         let fits = |k: usize| found.as_ref().map_or(!hidden[k], |f| f[k]);
         // Who is not searched for sinks away.
         let near_chat = shown.open.first().filter(|_| shown.open.len() == 1).map(|k| beside(slot[*k]));
-        let places = |k: usize, all: &[[f32; 3]; 13]| {
+        let places = |k: usize, all: &[[f32; 3]]| {
             let place = near_chat.as_ref().and_then(|p| p.get(slot[k]).copied()).unwrap_or(slot[k]);
             let Some([x, y, s]) = all.get(place).copied() else {
-                return (at(600.0, 640.0), 0.0, false);
+                return (at(if calls { 300.0 } else { 600.0 }, 640.0), 0.0, false);
             };
             if !fits(k) {
                 return (at(x, y + 70.0), 0.0, false);
@@ -596,10 +622,10 @@ impl Flow {
             let mut hits: Vec<usize> = (0..self.blobs.len()).filter(|k| found.is_some() && fits(*k)).collect();
             hits.sort_by_key(|k| slot[*k]);
             for k in 0..self.blobs.len() {
-                let (mut p, mut s, mut name) = places(k, &HOME);
+                let (mut p, mut s, mut name) = places(k, if calls { &CALLS } else { &HOME });
                 // Who was found stands in the middle, side by side.
                 if let Some(n) = hits.iter().position(|h| *h == k) {
-                    (p, s) = middle(body, n, hits.len());
+                    (p, s) = middle(small, n, hits.len());
                     name = true;
                 }
                 let wait = if s > 0.0 { lag(k) } else { 0.0 };
@@ -643,6 +669,33 @@ impl Flow {
         if snap {
             self.blobs.iter_mut().for_each(Blob::snap);
         }
+    }
+
+    /// Whoever is in the way of these round things steps aside, but not beyond
+    /// `room`. `who` stays.
+    pub fn give_way(&mut self, who: usize, to: &[Vec2], size: f32, room: Rect) {
+        for _ in 0..4 {
+            for (_, b) in self.blobs.iter_mut().enumerate().filter(|(k, b)| *k != who && b.hs.goal > 1.0) {
+                for c in to {
+                    let (from, half) = (vec2(b.hx.goal, b.hy.goal) - *c, b.hs.goal * 0.5);
+                    // The name below it needs room, too.
+                    let need = half + size * 0.5 + if from.y < 0.0 { 30.0 } else { 10.0 };
+                    let far = from.length().max(0.1);
+                    if far < need {
+                        let p = *c + from * (need / far);
+                        let p = vec2(p.x.clamp(room.min.x + half, (room.max.x - half).max(room.min.x + half)), p.y.clamp(room.min.y + half, room.max.y - half));
+                        for (v, goal) in [(&mut b.hx, p.x), (&mut b.hy, p.y), (&mut b.cx, p.x), (&mut b.cy, p.y)] {
+                            v.to(goal, 0.0);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    /// Where a drop is going, and how large it will be.
+    pub fn goal(&self, k: usize) -> (Vec2, f32) {
+        let b = &self.blobs[k];
+        (vec2(b.hx.goal, b.hy.goal), b.hs.goal)
     }
 
     /// Everybody goes to the edge that is nearest from their place, and is

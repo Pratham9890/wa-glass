@@ -1862,6 +1862,79 @@ fn fourteenth(s: &mut Shots<Pools>) -> Result<(), String> {
     Ok(())
 }
 
+/// The mouse goes onto this and stays there.
+fn point_on(s: &mut Shots<Pools>, name: &str) -> Result<Vec2, String> {
+    let c = s.find(name).ok_or(format!("no {name}"))?.center();
+    s.point(c.x, c.y);
+    Ok(c)
+}
+
+/// The page with the calls: a pool at the right, everybody at the left.
+fn calls(s: &mut Shots<Pools>) -> Result<(), String> {
+    s.press_on("Maya")?;
+    s.rest();
+    s.press_on("Calls")?;
+    s.film_with("the calls come", 14, 2)?;
+    s.rest();
+    s.save("the calls")?;
+    expect(s.app().flow.wide.iter().all(|w| *w == 0.0), "everybody is a drop")?;
+    let at = s.app().flow.blobs[0].head();
+    s.point(at.x, at.y);
+    s.film_with("two buttons grow out of a drop", 14, 1)?;
+    s.rest();
+    s.save("whom to call")?;
+    // On the way to a button they stay.
+    let to = point_on(s, "Call Maya")?;
+    s.rest();
+    s.save("on the way to a button")?;
+    expect(s.find("Video call Maya").is_some(), "they are still there")?;
+    let at = s.app().flow.blobs[2].head();
+    s.point(at.x, at.y);
+    s.rest();
+    s.save("somebody you missed")?;
+    let top = s.shell().body.min.y + 4.0;
+    s.point(to.x, top);
+    s.rest();
+    expect(s.app().calls_out() == 0, "they are gone again")?;
+    // Somebody who is searched for can be called the same way.
+    s.ctrl('f');
+    s.rest();
+    s.text("no");
+    s.rest();
+    let k = s.app().chats.iter().position(|c| c.row.id == "Noor").ok_or("no Noor")?;
+    let at = s.app().flow.blobs[k].head();
+    s.point(at.x, at.y);
+    s.rest();
+    s.save("searched to call")?;
+    expect(s.find("Call Noor").is_some() && !s.app().list.on(), "found, without a list of messages")?;
+    s.key(Key::Escape);
+    s.rest();
+    expect(s.app().calls_on(), "only the search is closed")?;
+    s.press_on("New call")?;
+    s.rest();
+    s.save("a new call")?;
+    s.press_on("Back")?;
+    s.rest();
+    s.press_on("Create a call link")?;
+    s.rest();
+    s.save("a call link")?;
+    // Then the chat that was open is back.
+    s.key(Key::Escape);
+    s.film_with("the calls go", 12, 2)?;
+    s.rest();
+    expect(!s.app().calls_on() && s.app().flow.wide[0] > 0.0, "the chat is back")?;
+    s.press_on("Calls")?;
+    s.rest();
+    let at = s.app().flow.blobs[2].head();
+    s.point(at.x, at.y);
+    s.rest();
+    s.press_on("Call Dad")?;
+    s.rest();
+    s.save("a call from a drop")?;
+    expect(s.app().line.on(), "it rings")?;
+    Ok(())
+}
+
 pub fn script(s: &mut Shots<Pools>) -> Result<(), String> {
     // Every part starts fresh, `shots.ps1` runs them all at the same time.
     match std::env::var("SHOTS_ONLY").as_deref() {
@@ -1879,6 +1952,7 @@ pub fn script(s: &mut Shots<Pools>) -> Result<(), String> {
         Ok("twelfth") => return twelfth(s),
         Ok("thirteenth") => return thirteenth(s),
         Ok("fourteenth") => return fourteenth(s),
+        Ok("calls") => return calls(s),
         _ => {}
     }
     // In a small window two chats fit, not three.

@@ -80,6 +80,10 @@ impl Stack {
     pub fn page(&self) -> Option<&Page> {
         self.pages.last().filter(|_| self.on())
     }
+    /// The page it was opened with.
+    pub fn first(&self) -> Option<&Page> {
+        self.pages.first()
+    }
     pub fn shows(&self, page: &Page) -> bool {
         self.on() && self.pages.contains(page)
     }
@@ -191,6 +195,9 @@ impl Pools {
         self.pond_close();
         let left = at_left(&page);
         self.page_ready(&page);
+        if page == Page::Calls {
+            self.shown.full = None;
+        }
         // Whoever opens the locked ones is asked every time.
         self.lock.forget();
         let (s, other) = if left { (&mut self.sheets.left, &mut self.sheets.right) } else { (&mut self.sheets.right, &mut self.sheets.left) };
@@ -339,7 +346,11 @@ impl Pools {
             let was = s.on();
             // A post lies over it and closes first.
             let under = self.look.panel.on;
-            s.form.panel.free = under;
+            // The calls are a pool beside the people, who can still be used.
+            let pool = !shell.side() && s.pages.first() == Some(&Page::Calls);
+            s.form.panel.free = under || pool;
+            s.form.panel.head = pool.then_some(Icon::Phone);
+            s.form.feet = if pool && page == Page::Calls { &[(Icon::Phone, "New call"), (Icon::Link, "Create a call link")] } else { &[] };
             // From one page to the next with one click.
             s.form.panel.through = if shell.side() {
                 None
@@ -360,7 +371,13 @@ impl Pools {
             s.form.shift = s.form.away * s.way * if goes { -16.0 } else { 30.0 };
             // Long texts and codes need more room than lists.
             let wide = if matches!(page, Page::Code(_) | Page::Edit(_) | Page::Post) { 390.0 } else { 370.0 };
-            let at = if left { At::Left } else { At::Right };
+            let at = if pool {
+                At::Pool(Self::calls_pool(shell.body))
+            } else if left {
+                At::Left
+            } else {
+                At::Right
+            };
             let name = format!("page {page:?}");
             let back = s.form.show(ctx, shell, &name, title, wide, at, false, |ui, shell| {
                 ui.enabled &= !goes;
@@ -371,6 +388,11 @@ impl Pools {
             });
             if back {
                 self.sheets.go = Some(Go::Back);
+            }
+            match s.form.foot.take() {
+                Some(0) => self.sheets.go = Some(Go::To(Page::Dial)),
+                Some(_) => self.call_link(ctx, shell, false),
+                None => {}
             }
             match self.sheets.go.take() {
                 Some(Go::To(p)) if s.next.is_none() => (s.next, s.way) = (Some(Go::To(p)), 1.0),

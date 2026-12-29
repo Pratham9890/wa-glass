@@ -1,7 +1,7 @@
 # Takes the pictures of every part of src/shots.rs at the same time and prints
 # the reports. Every part starts fresh.
 #   powershell -NoProfile -ExecutionPolicy Bypass -File shots.ps1 [-To pictures] [-Sizes 1240x820,900x600] [-Parts seventh,ninth] [-Exe target\release\wa-glass.exe]
-param([string]$To = 'pictures', [string]$Sizes = '1240x820,900x600', [string]$Parts = 'first,second,third,fourth,side,fifth,sixth,seventh,eighth,ninth,tenth,eleventh,twelfth,thirteenth,fourteenth', [string]$Exe = 'target\release\wa-glass.exe')
+param([string]$To = 'pictures', [string]$Sizes = '1240x820,900x600', [string]$Parts = 'first,second,third,fourth,side,fifth,sixth,seventh,eighth,ninth,tenth,eleventh,twelfth,thirteenth,fourteenth,calls', [string]$Exe = 'target\release\wa-glass.exe')
 $runs = foreach ($size in $Sizes -split ',') {
     foreach ($part in $Parts -split ',') {
         $folder = Join-Path $To "$size\$part"

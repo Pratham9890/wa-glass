@@ -149,7 +149,7 @@ impl Pools {
 
         // Header. The drop itself is drawn above it later.
         // The name stays beside the drop, which may arrive later.
-        let x = b.hx.now() - 62.0;
+        let x = b.hx.now() - super::flow::INSET;
         let mid = card.min.y + 36.0;
         let (clear, white) = (Color::TRANSPARENT, Color::WHITE);
         // It stays at the edge of the glass while that moves.
@@ -168,14 +168,14 @@ impl Pools {
         // The sign for muted stands right behind the name.
         let muted = self.chats[k].row.muted > talk::now();
         let count = calls.iter().filter(|c| wide > c.2).count() as f32;
-        let room = wide - 28.0 - 36.0 * (1.0 + count) - 22.0 - 112.0;
+        let room = wide - 28.0 - 36.0 * (1.0 + count) - 22.0 - 100.0;
         let title = fit(&mut ui, &name, &TextStyle::new(16.0).weight(Weight::Semibold), room - if muted { 21.0 } else { 0.0 });
         let callable = !is_channel(&self.chats[k].row.id);
         for (icon, what, least) in calls {
             if wide > least && callable {
                 right -= 36.0;
                 // While the glass is still too narrow, the name goes first.
-                ui.opacity = seen * ((right - 18.0 - x - 112.0 - title.size.x) / 14.0).clamp(0.0, 1.0);
+                ui.opacity = seen * ((right - 18.0 - x - 100.0 - title.size.x) / 14.0).clamp(0.0, 1.0);
                 if tap(&mut ui, id.with(what), vec2(right, mid), 36.0, icon, &format!("{what} {name}"), clear, white) {
                     let who = self.chats[k].row.id.clone();
                     self.call_out(ui.ctx, shell, &who, icon == Icon::Video);
@@ -188,20 +188,20 @@ impl Pools {
         let clock = if self.chats[k].row.timer > 0 { 16.0 } else { 0.0 };
         let about = fit(&mut ui, &about, &TextStyle::new(12.0), room - clock);
         let mut p = ui.painter();
-        p.text(vec2(x + 112.0, mid - up), &title, white);
-        let bell = vec2(x + 126.0 + title.size.x, mid - up + title.size.y * 0.5);
+        p.text(vec2(x + 100.0, mid - up), &title, white);
+        let bell = vec2(x + 114.0 + title.size.x, mid - up + title.size.y * 0.5);
         if muted {
             p.icon(bell, 15.0, Icon::BellOff, white);
         }
-        p.text(vec2(x + 112.0 + clock, mid + 3.0), &about, SOFT);
+        p.text(vec2(x + 100.0 + clock, mid + 3.0), &about, SOFT);
         if clock > 0.0 {
             // New messages disappear here.
-            p.icon(vec2(x + 118.0, mid + if about.size.x > 0.0 { 11.0 } else { 18.0 }), 12.0, Icon::Clock, SOFT);
+            p.icon(vec2(x + 106.0, mid + if about.size.x > 0.0 { 11.0 } else { 18.0 }), 12.0, Icon::Clock, SOFT);
         }
         if muted && let Some(n) = ui.access(id.with("muted"), Role::Label, Rect::from_center_size(bell, Vec2::splat(14.0))) {
             n.label(format!("Muted {}", talk::muted_word(self.chats[k].row.muted)));
         }
-        let grip = Rect { min: vec2(x + 108.0, card.min.y + 6.0), max: vec2(right - 20.0, card.min.y + 62.0) };
+        let grip = Rect { min: vec2(x + 96.0, card.min.y + 6.0), max: vec2(right - 20.0, card.min.y + 62.0) };
         let r = ui.interact(id.with("grip"), grip, Sense::Drag);
         if r.secondary_clicked {
             self.options_open(k, &r);

@@ -19,11 +19,13 @@ pub struct Panel {
     pub free: bool,
     /// Clicks here go through to what is below it.
     pub through: Option<Rect>,
+    /// A drop with this on it sits in its upper left corner.
+    pub head: Option<Icon>,
 }
 
 impl Default for Panel {
     fn default() -> Self {
-        Self { on: false, t: Spring::new(0.0), shape: SpringRect::new(Rect::ZERO), home: Rect::ZERO, young: false, free: false, through: None }
+        Self { on: false, t: Spring::new(0.0), shape: SpringRect::new(Rect::ZERO), home: Rect::ZERO, young: false, free: false, through: None, head: None }
     }
 }
 
@@ -90,8 +92,22 @@ impl Panel {
         let corner = lerp(self.home.height() * 0.5, 30.0, smoothstep(0.0, 0.8, t)).min(r.height() * 0.5);
         let mut g = Glass::new(r, corner, m).presence(smoothstep(0.0, 0.25, t));
         g.shapes[0].tint = Some(DARK.alpha(0.68));
+        let grown = smoothstep(0.45, 1.0, t);
+        let head = self.head.filter(|_| grown > 0.02).map(|i| (i, r.min + Vec2::splat(44.0) - vec2(0.0, 44.0), 88.0 * grown));
+        if let Some((_, at, size)) = head {
+            let tint = g.shapes[0].tint;
+            g.shapes[0] = GlassShape::new(Rect::from_center_size(at, Vec2::splat(size)), Corner::Circular(size * 0.5)).tint(tint);
+            g.shapes.extend(super::water::seated(at, size, r, corner, 30.0, grown).map(|(s, melt)| s.tint(tint).join(melt.max(0.01))));
+            g.each = true;
+        }
         ctx.prepare_glass(id, &mut g, false);
         ctx.painter(layer, Rect::EVERYTHING).glass(&g);
+        if let Some((icon, at, size)) = head {
+            let mut p = ctx.painter(layer, Rect::EVERYTHING);
+            p.opacity = grown;
+            p.fill(Rect::from_center_size(at, Vec2::splat(size - 16.0)), Corner::Circular(size * 0.5 - 8.0), Color::white(0.2));
+            p.icon(at, 28.0 * grown, icon, Color::WHITE);
+        }
         // Laid out at its full size, it comes into view as the glass grows.
         let shift = (r.center() - target.center()) * 0.5;
         let mut ui = Ui::new(ctx, layer, id.with("ui"), target.translate(shift).shrink(22.0));
