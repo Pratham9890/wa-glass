@@ -16,6 +16,8 @@ use crate::model::*;
 pub enum Page {
     // At the left.
     Updates,
+    /// The channels you follow.
+    Channels,
     /// A new status post.
     Post,
     /// Follows a channel.
@@ -186,13 +188,20 @@ impl Sheets {
 }
 
 fn at_left(p: &Page) -> bool {
-    matches!(p, Page::Updates | Page::Post | Page::Follow | Page::Calls | Page::Dial | Page::Locked)
+    matches!(p, Page::Updates | Page::Post | Page::Channels | Page::Follow | Page::Calls | Page::Dial | Page::Locked)
 }
 
 impl Pools {
     /// Opens a page on its sheet, which grows out of `home`.
     pub fn page_open(&mut self, page: Page, home: Rect) {
+        if page == Page::Updates && self.flow.side.is_none() {
+            return self.board_open(home);
+        }
         self.pond_close();
+        // These belong to the page with the status and lie over it.
+        if !matches!(page, Page::Post | Page::Channels | Page::Follow | Page::Channel(_)) {
+            self.board_close();
+        }
         let left = at_left(&page);
         self.page_ready(&page);
         if page == Page::Calls {
@@ -214,6 +223,11 @@ impl Pools {
 
     /// The same button again closes it.
     pub(super) fn page_toggle(&mut self, page: Page, home: Rect) {
+        if page == Page::Updates && self.board.on {
+            self.sheets.left.close();
+            self.sheets.right.close();
+            return self.board_close();
+        }
         let s = if at_left(&page) { &mut self.sheets.left } else { &mut self.sheets.right };
         if s.on() && s.pages.first() == Some(&page) {
             s.close();
@@ -245,6 +259,7 @@ impl Pools {
                 let ask = Ask::Readers { chat: chat.clone(), id: id.clone() };
                 self.ask(ask);
             }
+            Page::Channels => self.ask(Ask::Channels),
             Page::Follow => s.found = None,
             Page::Calls => self.look_up_calls(),
             Page::Person(who) | Page::Member(_, who) => self.ask(Ask::About(who.clone())),
@@ -276,6 +291,7 @@ impl Pools {
         match page {
             Page::Updates => "Updates",
             Page::Post => "Your status",
+            Page::Channels => "Channels",
             Page::Follow => "Follow a channel",
             Page::Calls => "Calls",
             Page::Dial => "New call",
@@ -373,7 +389,7 @@ impl Pools {
             let wide = if matches!(page, Page::Code(_) | Page::Edit(_) | Page::Post) { 390.0 } else { 370.0 };
             let at = if pool {
                 At::Pool(Self::calls_pool(shell.body))
-            } else if left {
+            } else if left && !self.board.on {
                 At::Left
             } else {
                 At::Right
@@ -432,6 +448,7 @@ impl Pools {
         match page {
             Page::Updates => self.updates_page(ui, shell),
             Page::Post => self.post_page(ui, shell),
+            Page::Channels => self.channels_page(ui, shell),
             Page::Follow => self.follow_page(ui, shell),
             Page::Calls => self.calls_page(ui, shell),
             Page::Dial => self.dial_page(ui, shell),

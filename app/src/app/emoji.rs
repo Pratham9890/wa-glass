@@ -13,6 +13,9 @@ const ALL: [&str; 64] = [
     "✌️", "🤝", "👋", "🫶", "❤️", "🧡", "💛", "💚", "💙", "💜", "💔", "✨", "🔥", "🎉", "🎂", "🎁", "⭐", "☀️", "🌙", "🌧️", "🌈", "🌸", "🍕", "☕", "🍺", "🍷", "⚽", "🎧", "🚗", "✈️", "🏠", "⏰", "✅", "❌",
 ];
 
+/// Not for a chat, but for the answer to a status.
+pub const STATUS: usize = usize::MAX - 1;
+
 #[derive(Default)]
 pub struct Emoji {
     panel: Panel,
@@ -58,7 +61,8 @@ impl Emoji {
 impl Pools {
     pub(super) fn emoji(&mut self, ctx: &mut Context, shell: &mut Shell) {
         // For a reaction there is no chat to write in.
-        let react = self.emoji.who == usize::MAX;
+        let status = self.emoji.who == STATUS;
+        let react = self.emoji.who == usize::MAX || status;
         if !self.emoji.panel.there() || (!react && self.emoji.who >= self.chats.len()) {
             return;
         }
@@ -146,7 +150,11 @@ impl Pools {
             self.send_sticker(ctx, m);
             ctx.request_repaint();
         }
-        if let Some(e) = picked.filter(|_| react) {
+        if let Some(e) = picked.filter(|_| status) {
+            self.look.text.push_str(e);
+            self.look.focus = true;
+            ctx.request_repaint();
+        } else if let Some(e) = picked.filter(|_| react) {
             self.emoji.panel.close();
             if let Some(m) = self.react.panel_for.take() {
                 self.react_with(&m, e);

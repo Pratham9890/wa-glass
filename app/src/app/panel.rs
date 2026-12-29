@@ -6,6 +6,21 @@ use glass_kit::rust_glass::animation::SpringRect;
 
 use super::water::DARK;
 
+/// A drop in the upper left corner of a sheet: the glass is as far from it all
+/// around, and runs into the sheet only at its right. `seat` is 1 once the drop
+/// is where it belongs. Meanwhile they run together everywhere.
+pub fn seated(head: Vec2, size: f32, card: Rect, corner: f32, melt: f32, seat: f32) -> [(GlassShape, f32); 3] {
+    let half = size * 0.5;
+    let left = head.x.clamp(card.min.x, (card.max.x - 2.0 * corner).max(card.min.x));
+    let neck = Rect { min: vec2(lerp(card.min.x, left, seat), card.min.y), max: card.max };
+    let down = Rect { min: head - Vec2::splat(half), max: head + vec2(half, half + 60.0 * seat) };
+    [
+        (GlassShape::new(neck, Corner::Radius(corner)), lerp(melt, melt.min(30.0), seat)),
+        (GlassShape::new(card, Corner::Radius(corner)), melt * (1.0 - seat)),
+        (GlassShape::new(down, Corner::Circular(half)), 0.0),
+    ]
+}
+
 pub struct Panel {
     pub on: bool,
     /// How far it has formed, and where its glass is meanwhile.
@@ -97,7 +112,7 @@ impl Panel {
         if let Some((_, at, size)) = head {
             let tint = g.shapes[0].tint;
             g.shapes[0] = GlassShape::new(Rect::from_center_size(at, Vec2::splat(size)), Corner::Circular(size * 0.5)).tint(tint);
-            g.shapes.extend(super::water::seated(at, size, r, corner, 30.0, grown).map(|(s, melt)| s.tint(tint).join(melt.max(0.01))));
+            g.shapes.extend(seated(at, size, r, corner, 30.0, grown).map(|(s, melt)| s.tint(tint).join(melt.max(0.01))));
             g.each = true;
         }
         ctx.prepare_glass(id, &mut g, false);

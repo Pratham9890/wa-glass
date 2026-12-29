@@ -48,6 +48,7 @@ fn plain(s: &str) -> String {
 
 impl Pools {
     pub fn find_open(&mut self) {
+        self.board_close();
         self.find.on = true;
         self.find.focus = true;
         self.dirty = true;

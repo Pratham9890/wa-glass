@@ -12,6 +12,7 @@ use glass_kit::prelude::*;
 mod about;
 pub mod accounts;
 pub mod call;
+mod board;
 mod calls;
 mod change;
 mod chat;
@@ -73,7 +74,7 @@ pub struct Pools {
     /// Pictures of people.
     images: HashMap<PersonId, ImageId>,
     /// Pictures in made-up messages, by the id of the message.
-    pictures: HashMap<String, ImageId>,
+    pub pictures: HashMap<String, ImageId>,
     pub made_up: bool,
     pub office: world::Office,
     pub login: login::LoginPage,
@@ -226,6 +227,8 @@ pub struct Pools {
     /// they are out, and whether they are at the left.
     calls_at: HashMap<usize, (Spring, bool)>,
     calls_now: Option<usize>,
+    /// The page with what people posted.
+    pub board: board::Board,
     pub walls: theme::Walls,
 
     /// The made-up people write by themselves and answer.
@@ -437,6 +440,7 @@ impl GlassApp for Pools {
             line: call::OnCall::new(ctx, if shell.settings.get("call notch").is_some_and(|s| s == "click") { call::Notch::Click } else { call::Notch::Point }),
             calls_at: HashMap::new(),
             calls_now: None,
+            board: Default::default(),
             walls: theme::Walls::new(ctx),
             alive: made_up && !shell.testing && !play,
             plans: Vec::new(),
@@ -527,6 +531,7 @@ impl GlassApp for Pools {
             if self.pond.on { self.pond_close() } else { self.pond_open(None) }
             ctx.request_repaint();
         }
+        self.board(ctx, shell);
         shell.note_high = self.pond.on;
         self.pond(ctx, shell);
         self.quiet_words(ctx, shell, layer);
@@ -559,7 +564,9 @@ impl GlassApp for Pools {
         if self.lock.on {
             return shell.say("Unlock WA Glass first");
         }
-        if !self.hand_drop(ctx, shell, path) {
+        if self.board.on {
+            self.post_file(shell, path);
+        } else if !self.hand_drop(ctx, shell, path) {
             self.pack(ctx, shell, path);
         }
     }
@@ -580,6 +587,7 @@ impl Pools {
     fn set_world(&mut self, chats: Vec<Chat>, people: HashMap<PersonId, Person>, pictures: HashMap<String, ImageId>) {
         self.calls_at.clear();
         self.calls_now = None;
+        self.board = Default::default();
         self.group = chats.iter().map(Chat::group).collect();
         let (drain, aside, left) = (self.flow.drain, self.flow.aside, self.flow.left);
         self.flow = Flow::new(chats.len());
@@ -689,6 +697,7 @@ impl Pools {
 
     pub fn open(&mut self, ctx: &mut Context, shell: &mut Shell, k: usize) {
         self.pond_close();
+        self.board_close();
         if self.calls_on() {
             self.sheets.left.close();
         }
@@ -798,6 +807,7 @@ impl Pools {
     /// Somebody is picked for a new chat, or to forward a message to.
     fn pick_open(&mut self, home: Rect, pass: Vec<Message>) {
         self.pond_close();
+        self.board_close();
         self.pick.several = !pass.is_empty();
         self.pick.ticks.clear();
         // Another list: the files wait without one.
@@ -819,7 +829,7 @@ impl Pools {
         let calls = self.calls_on();
         let aside = if calls { shell.body.max.x - Self::calls_pool(shell.body).min.x + 14.0 } else { aside };
         let left = if self.sheets.left.on() && aside == 0.0 { 392.0 } else { 0.0 };
-        let apart = self.pond.on;
+        let apart = self.pond.on || self.board.on;
         if (self.flow.aside, self.flow.left, self.flow.apart) != (aside, left, apart) {
             (self.flow.aside, self.flow.left, self.flow.apart) = (aside, left, apart);
             self.dirty = true;
@@ -953,6 +963,8 @@ impl Pools {
             if ctx.input.key(Key::Char('n')) && self.shown.full.is_none() && (!shell.side() || self.side.open) {
                 let home = if shell.side() { Rect::from_center_size(shell.sheet_at.min + vec2(91.0, 34.0), Vec2::splat(40.0)) } else { flow::bars(shell.sheet_at)[1] };
                 self.pick_open(home, Vec::new());
+            } else if ctx.input.key(Key::Char('w')) && self.board.on {
+                self.board_back();
             } else if ctx.input.key(Key::Char('w')) && self.calls_on() {
                 self.sheets.left.close();
                 self.dirty = true;
@@ -994,6 +1006,9 @@ impl Pools {
             self.big = false;
         } else if self.photo.is_some() {
             self.unphoto();
+        } else if self.board.on {
+            self.board_back();
+            ctx.request_repaint();
         } else if self.calls_on() {
             self.sheets.left.close();
             self.dirty = true;

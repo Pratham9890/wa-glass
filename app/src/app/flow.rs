@@ -112,7 +112,7 @@ impl Value {
     pub fn now(&self) -> f32 {
         self.spring.value
     }
-    fn to(&mut self, goal: f32, wait: f32) {
+    pub(super) fn to(&mut self, goal: f32, wait: f32) {
         if self.goal != goal {
             if self.wait <= 0.0 {
                 self.old = self.goal;
@@ -128,7 +128,7 @@ impl Value {
     pub fn speed(&self) -> f32 {
         self.spring.velocity
     }
-    fn step(&mut self, tuning: Tuning, dt: f32) -> bool {
+    pub(super) fn step(&mut self, tuning: Tuning, dt: f32) -> bool {
         self.wait -= dt;
         if self.wait > 0.0 {
             if self.there {

@@ -602,6 +602,7 @@ impl Pools {
     pub fn pond_open(&mut self, page: Option<Place>) {
         if !self.pond.on {
             self.pond.on = true;
+            self.board_close();
             self.photo = None;
             self.big = false;
             self.options = None;

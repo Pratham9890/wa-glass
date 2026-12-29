@@ -33,9 +33,9 @@ real account yet.
 | 8 | Media viewer | Photos, videos, documents, next and previous, save, forward |
 | 9 | Media editor | Crop, draw, text, caption, HD, view once |
 | 10 | Starred messages | From all chats |
-| 11 | Updates: status | Contacts' status, viewer, my status, new status |
+| 11 | Updates: status | A page of its own: everybody is a drop with their picture (option B), a click opens it as a pool, up to three side by side (option A), the others in a row below. Scrolls when there are a lot |
 | 12 | Updates: channels | Followed channels, channel feed, channel info, find by link |
-| 13 | Calls | History, favorites, new call, call link |
+| 13 | Calls | A pool at the right with every call, its kind as a small icon, missed in red. Call and video call grow out of the drop the mouse is at (option A with the buttons of B). New call, call link |
 | 14 | Active call | Ringing, voice, video, group grid, waiting room, small floating window |
 | 15 | Accounts | Switch, add, log out, unread count of each |
 | 16 | Settings | See "Settings pages" |

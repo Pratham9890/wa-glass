@@ -24,9 +24,10 @@ pub struct Look {
     rests: bool,
     film: Option<Film>,
     image: Option<(ImageId, (u32, u32))>,
-    text: String,
-    /// The answer is being written.
+    pub text: String,
+    /// The answer is being written, or should be next.
     writes: bool,
+    pub focus: bool,
     /// Who looked at yours, and whether the list is open.
     pub seen: Vec<PersonId>,
     list: bool,
@@ -38,6 +39,33 @@ impl Look {
     fn stop(&mut self) -> Option<ImageId> {
         self.film = None;
         self.image.take().map(|i| i.0)
+    }
+    /// The post that plays, how far it is, and how far the next one still has to come.
+    pub fn shown(&self) -> &str {
+        &self.id
+    }
+    pub fn so_far(&self) -> f32 {
+        self.part.clamp(0.0, 1.0)
+    }
+    pub fn comes(&self) -> f32 {
+        self.way.value.clamp(0.0, 1.0)
+    }
+    pub fn hold(&mut self, on: bool) {
+        self.rests = on;
+    }
+    pub fn film_now(&self) -> Option<(ImageId, f32)> {
+        self.image.map(|(i, s)| (i, s.0 as f32 / s.1.max(1) as f32))
+    }
+    pub fn writing(&self) -> bool {
+        self.writes
+    }
+    /// The list of who looked is open.
+    pub fn listed(&self) -> bool {
+        self.list
+    }
+    /// Closes it. Returns whether it was open.
+    pub fn unlist(&mut self) -> bool {
+        std::mem::take(&mut self.list)
     }
 }
 
@@ -104,22 +132,45 @@ impl Pools {
         }
     }
 
-    pub(super) fn look_page(&mut self, ctx: &mut Context, shell: &mut Shell) {
-        if !self.look.panel.there() {
-            if let Some(i) = self.look.stop() {
-                self.trash.push(i);
-            }
-            return;
+    /// These posts play now.
+    pub(super) fn look_at_whom(&self, who: &str) -> bool {
+        self.look.row.first().is_some_and(|w| w == who) && self.look.row.len() == 1 && !self.look.panel.on
+    }
+    pub(super) fn look_whom(&mut self, ctx: &mut Context, who: &str, n: Option<usize>) {
+        self.voice.stop();
+        (self.look.row, self.look.at) = (vec![who.into()], 0);
+        self.look.text.clear();
+        self.look_start(ctx, n);
+    }
+    /// Nothing plays any more.
+    pub(super) fn look_ends(&mut self) {
+        if !self.look.panel.on && !self.look.row.is_empty() {
+            self.look.row.clear();
+            self.look.id.clear();
+            self.look.unlist();
         }
-        // The one that was shown may be gone by now.
-        let there = self.look_row().filter(|(k, _, _)| self.chats[*k].find(&self.look.id).is_some());
-        let Some((k, posts, n)) = there else {
-            if self.look.panel.on {
-                self.look_on(ctx, 1);
-            }
-            return;
-        };
-        let i = posts[n];
+        let old = self.look.stop();
+        self.trash.extend(old);
+    }
+    /// Whether the same person posted something after this.
+    pub(super) fn look_next(&self) -> bool {
+        self.look_row().is_some_and(|(_, posts, n)| n + 1 < posts.len())
+    }
+    /// To another post of the same person. Returns whether there is one.
+    pub(super) fn look_within(&mut self, ctx: &mut Context, by: i32) -> bool {
+        let Some((_, posts, n)) = self.look_row() else { return false };
+        let to = n as i32 + by;
+        if to as usize >= posts.len() && by > 0 {
+            return false;
+        }
+        self.look_start(ctx, Some(to.max(0) as usize));
+        true
+    }
+
+    /// Time goes on for what is shown. Returns whether it is over.
+    pub(super) fn look_play(&mut self, ctx: &mut Context, shell: &mut Shell, on: bool) -> bool {
+        let there = self.look_row().and_then(|(k, _, _)| Some((k, self.chats[k].find(&self.look.id)?)));
+        let Some((k, i)) = there else { return true };
         let m = self.chats[k].messages[i].m.clone();
         self.look_at(&m, true, ctx.time);
         let film = m.kind == Kind::Video;
@@ -127,13 +178,13 @@ impl Pools {
         if film && file.is_none() {
             self.fetch(&m);
         }
-        if let Some(f) = file.filter(|_| film && self.look.film.is_none() && self.look.panel.on) {
+        if let Some(f) = file.filter(|_| film && self.look.film.is_none() && on) {
             self.look.film = Some(Film::open(&f, 1100, &self.voice.speaker, !shell.testing, false));
         }
 
         // Time goes on, unless you hold it, write, or read who was here.
         let l = &mut self.look;
-        let waits = l.rests || l.writes || l.list || !l.panel.on;
+        let waits = l.rests || l.writes || l.list || !on;
         let ready = !(film || m.kind == Kind::Photo) || self.pictures.contains_key(&m.id) || l.image.is_some();
         if let Some(f) = &mut l.film {
             match (waits, f.on()) {
@@ -157,7 +208,31 @@ impl Pools {
         if l.way.step(0.0, ctx.tuning(Tuning::new(0.3, 1.0)), ctx.dt * shell.pace) {
             ctx.request_repaint();
         }
-        if l.part >= 1.0 && !waits {
+        l.part >= 1.0 && !waits
+    }
+
+    pub(super) fn look_page(&mut self, ctx: &mut Context, shell: &mut Shell) {
+        if !self.look.panel.there() {
+            // On the page with the status it plays in a pool.
+            if self.board.on {
+                return;
+            }
+            if let Some(i) = self.look.stop() {
+                self.trash.push(i);
+            }
+            return;
+        }
+        // The one that was shown may be gone by now.
+        let there = self.look_row().filter(|(k, _, _)| self.chats[*k].find(&self.look.id).is_some());
+        let Some((k, posts, n)) = there else {
+            if self.look.panel.on {
+                self.look_on(ctx, 1);
+            }
+            return;
+        };
+        let i = posts[n];
+        let m = self.chats[k].messages[i].m.clone();
+        if self.look_play(ctx, shell, self.look.panel.on) {
             return self.look_on(ctx, 1);
         }
 
@@ -293,63 +368,14 @@ impl Pools {
         ui.opacity /= seen.max(0.001);
 
         if m.own {
-            let count = self.look.seen.len();
-            let says = match count {
-                0 => "No views yet".to_string(),
-                1 => "Seen by 1 person".into(),
-                n => format!("Seen by {n} people"),
-            };
-            let id = Id::new("look seen");
-            let r = ui.interact(id, foot, Sense::Click);
-            if let Some(n) = ui.access(id, Role::Button, foot) {
-                n.label(&says);
-            }
-            if r.hovered && count > 0 {
-                ui.ctx.cursor = Cursor::Pointer;
-            }
-            if r.clicked && count > 0 {
-                self.look.list = !self.look.list;
-            }
-            let l = ui.layout_text(&says, &TextStyle::new(14.0).weight(Weight::Medium));
-            let mut p = ui.painter();
-            p.fill(foot, 23.0, Color::white(0.12));
-            p.icon(vec2(foot.min.x + 24.0, foot.center().y), 19.0, Icon::Eye, Color::WHITE);
-            p.text(vec2(foot.min.x + 46.0, foot.center().y - l.size.y * 0.5), &l, Color::WHITE);
-            // The list rises from the lower edge of the picture.
-            let up = ui.ctx.animate_bool(Id::new("seen by"), self.look.list, if self.look.list { Tuning::new(0.3, 1.0) } else { Tuning::new(0.2, 1.0) }).clamp(0.0, 1.0);
-            if up > 0.02 {
-                let all = self.look.seen.clone();
-                let at = view.translate(vec2(0.0, 24.0 * (1.0 - up)));
-                let clip = ui.clip;
-                let whole = ui.opacity;
-                ui.clip = clip.intersect(view);
-                ui.opacity *= up;
-                ui.painter().fill(at, 22.0, super::water::DARK.alpha(0.92));
-                ui.in_rect("look list", at.shrink(18.0), |ui| {
-                    ScrollArea::new().id("look seen by").height(view.height() - 36.0).show(ui, |ui| {
-                        for w in &all {
-                            self.face_row(ui, Id::new(("seen by", w)), w, "", form::End::No);
-                        }
-                    });
-                });
-                ui.opacity = whole;
-                ui.clip = clip;
-            }
+            self.look_seen(ui, foot);
+            self.look_list(ui, view);
             return (step, does);
         }
-
-        // An answer goes into the chat with them.
-        ui.painter().fill(foot, 23.0, Color::white(0.13));
-        let inner = Rect { min: foot.min + vec2(18.0, 4.0), max: foot.max - vec2(54.0, 4.0) };
-        // The field lets go of the keyboard at Enter, so look before it does.
-        let (held, enter) = (ui.ctx.focused(), ui.ctx.input.key(Key::Enter));
-        let e = ui.in_rect("look answer", inner, |ui| ui.add(TextEdit::new(&mut self.look.text).hint(&format!("Reply to {name}")).bare().width(inner.width())));
-        self.look.writes = e.focused;
-        let enter = enter && held == Some(e.id);
-        if (tap(ui, Id::new("look send"), vec2(foot.max.x - 23.0, foot.center().y), 36.0, Icon::Send, "Send reply", MILK, INK) || enter) && !self.look.text.trim().is_empty() {
+        if self.look_field(ui, foot, &name) {
             does = "send";
         }
-        if !e.focused {
+        if !self.look.writes {
             if shell.key(ui.ctx, Key::Right) {
                 step = 1;
             } else if shell.key(ui.ctx, Key::Left) {
@@ -357,6 +383,96 @@ impl Pools {
             }
         }
         (step, does)
+    }
+
+    /// Below what plays on the page with the status: a field for an answer, or
+    /// how many looked at yours.
+    pub(super) fn look_reply(&mut self, ui: &mut Ui, shell: &mut Shell, r: Rect, on: bool) {
+        let Some((k, posts, n)) = self.look_row() else { return };
+        let m = self.chats[k].messages[posts[n]].m.clone();
+        ui.enabled = on;
+        if m.own {
+            self.look.writes = false;
+            return self.look_seen(ui, r);
+        }
+        let name = self.title_of(&m.sender);
+        if self.look_field(ui, r, &name) && on {
+            self.look_answer(ui.ctx, shell, &m);
+        }
+        if self.look.text.trim().is_empty() && tap(ui, Id::new("look emoji"), vec2(r.max.x - 23.0, r.center().y), 36.0, Icon::Smile, "Emoji", Color::TRANSPARENT, Color::WHITE) && on {
+            self.emoji.open(super::emoji::STATUS, Rect::from_center_size(vec2(r.max.x - 23.0, r.center().y), Vec2::splat(36.0)), r.min.y);
+        }
+    }
+
+    /// How many looked at yours. A click opens the list.
+    fn look_seen(&mut self, ui: &mut Ui, foot: Rect) {
+        let count = self.look.seen.len();
+        let says = match count {
+            0 => "No views yet".to_string(),
+            1 => "Seen by 1 person".into(),
+            n => format!("Seen by {n} people"),
+        };
+        let id = Id::new("look seen");
+        let r = ui.interact(id, foot, Sense::Click);
+        if let Some(n) = ui.access(id, Role::Button, foot) {
+            n.label(&says);
+        }
+        if r.hovered && count > 0 {
+            ui.ctx.cursor = Cursor::Pointer;
+        }
+        if r.clicked && count > 0 {
+            self.look.list = !self.look.list;
+        }
+        let l = ui.layout_text(&says, &TextStyle::new(14.0).weight(Weight::Medium));
+        let mut p = ui.painter();
+        if self.look.panel.on {
+            p.fill(foot, 23.0, Color::white(0.12));
+        }
+        p.icon(vec2(foot.min.x + 24.0, foot.center().y), 19.0, Icon::Eye, Color::WHITE);
+        p.text(vec2(foot.min.x + 46.0, foot.center().y - l.size.y * 0.5), &l, Color::WHITE);
+    }
+
+    /// Who looked at yours, over the picture in `view`.
+    pub(super) fn look_list(&mut self, ui: &mut Ui, view: Rect) {
+        // The list rises from the lower edge of the picture.
+        let up = ui.ctx.animate_bool(Id::new("seen by"), self.look.list, if self.look.list { Tuning::new(0.3, 1.0) } else { Tuning::new(0.2, 1.0) }).clamp(0.0, 1.0);
+        if up > 0.02 {
+            let all = self.look.seen.clone();
+            let at = view.translate(vec2(0.0, 24.0 * (1.0 - up)));
+            let clip = ui.clip;
+            let whole = ui.opacity;
+            ui.clip = clip.intersect(view);
+            ui.opacity *= up;
+            ui.painter().fill(at, 22.0, super::water::DARK.alpha(0.92));
+            ui.in_rect("look list", at.shrink(18.0), |ui| {
+                ScrollArea::new().id("look seen by").height(view.height() - 36.0).show(ui, |ui| {
+                    for w in &all {
+                        self.face_row(ui, Id::new(("seen by", w)), w, "", form::End::No);
+                    }
+                });
+            });
+            ui.opacity = whole;
+            ui.clip = clip;
+        }
+    }
+
+    /// An answer goes into the chat with them. Returns whether to send it.
+    fn look_field(&mut self, ui: &mut Ui, foot: Rect, name: &str) -> bool {
+        if self.look.panel.on {
+            ui.painter().fill(foot, 23.0, Color::white(0.13));
+        }
+        let inner = Rect { min: foot.min + vec2(18.0, 4.0), max: foot.max - vec2(54.0, 4.0) };
+        // The field lets go of the keyboard at Enter, so look before it does.
+        let (held, enter) = (ui.ctx.focused(), ui.ctx.input.key(Key::Enter));
+        let e = ui.in_rect("look answer", inner, |ui| ui.add(TextEdit::new(&mut self.look.text).hint(&format!("Reply to {name}")).bare().width(inner.width())));
+        self.look.writes = e.focused;
+        let enter = enter && held == Some(e.id);
+        let typed = self.look.panel.on || !self.look.text.trim().is_empty();
+        if std::mem::take(&mut self.look.focus) {
+            ui.ctx.set_focus(Some(e.id));
+            ui.ctx.request_repaint();
+        }
+        (typed && tap(ui, Id::new("look send"), vec2(foot.max.x - 23.0, foot.center().y), 36.0, Icon::Send, "Send reply", MILK, INK) || enter) && !self.look.text.trim().is_empty()
     }
 
     fn look_answer(&mut self, ctx: &mut Context, shell: &mut Shell, m: &Message) {

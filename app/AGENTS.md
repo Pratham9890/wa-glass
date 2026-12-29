@@ -22,7 +22,7 @@ rust-glass, no web page. Notes for whoever works on it next, human or AI.
   - `mention.rs` naming somebody. `pins.rs` pinned messages. `piece.rs` what is in a message besides words. `voice.rs`
     voice messages. `clips.rs` videos and stickers. `make.rs` polls, contacts, places, later messages.
   - `sheets.rs` pages on two sheets of glass, `form.rs` what stands on them. `about.rs` a person or a group. `you.rs`
-    how long messages stay. `lock.rs` the password. `updates.rs` posts and channels, `viewer.rs` looking at them.
+    how long messages stay. `lock.rs` the password. `updates.rs` posts and channels, `board.rs` the page with the status (drops, pools, the row), `viewer.rs` what plays, and the panel for it in side mode.
   - `pond.rs` the settings as water: your own drop, four large ones around it that show how they are set, five small ones
     below. Each opens into a pool, drawn on a `Board` in the measures of the design (712x440) by a file in `pond/`:
     `see.rs` who sees you, `tell.rs` what reaches you, `look.rs` how chats look, `keep.rs` files on this PC, `small.rs`
@@ -30,7 +30,7 @@ rust-glass, no web page. Notes for whoever works on it next, human or AI.
     is empty: use the `pond` that is handed in. Files are deleted, and the account is logged out, only by a button that
     is held until it is full (`Board::held`), never by a pull or a click.
   - `paint.rs` changing a photo. `round.rs` round videos. `theme.rs` colors and pictures of chats.
-  - `calls.rs` calls that were. `ring.rs` somebody calls. `call.rs` the call that is on; small it hides as a notch in the upper edge (`notch_out`). `gear.rs` its microphone,
+  - `calls.rs` calls that were: the pool at the right and the two buttons at a drop (`beads`); in side mode a sheet. `ring.rs` somebody calls. `call.rs` the call that is on; small it hides as a notch in the upper edge (`notch_out`). `gear.rs` its microphone,
     speaker, camera and pictures, on threads of its own.
   - `chosen.rs` ticking several messages and what is done with them, handing them on, who has seen a message.
   - `tell.rs` tray, notifications, the number in the taskbar.
@@ -61,7 +61,7 @@ If plain `cargo` doesn't work: `& "$env:LOCALAPPDATA\glass-tools\cargo.ps1" buil
 
 - `shots.ps1`: all pictures in two sizes, every part at the same time. This is the full run: `--shots` alone takes only
   the first part.
-- `SHOTS_ONLY=second` to `fourteenth`, or `side`, with `--shots`: only those scenes. In side mode grey is where the desktop shows.
+- `SHOTS_ONLY=second` to `fourteenth`, `side` or `calls`, with `--shots`: only those scenes. In side mode grey is where the desktop shows.
 - `cargo build --profile quick`: builds faster, for looking at pictures. The exe is in `target\quick\`.
 - `--check file.txt --aside --stand-in` measures side mode, also while the screen is off.
 - `--made-up` starts with made-up people and no connection, with `--call` in a call. `--check file.txt --play --full` measures the speed.

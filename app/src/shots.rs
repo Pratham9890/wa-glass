@@ -571,34 +571,65 @@ fn fifth(s: &mut Shots<Pools>) -> Result<(), String> {
     use crate::model::{Kind, STATUS};
     // What people posted.
     s.press_on("Updates")?;
-    s.film_with("the updates come", 12, 2)?;
+    s.film_with("the status comes", 14, 2)?;
     s.rest();
-    s.save("updates")?;
+    s.save("status")?;
+    let small = s.shell().body.width() < 980.0;
     s.press_on("Maya")?;
-    s.film_with("posts open", 12, 2)?;
-    s.save("a post")?;
-    expect(s.app().look.panel.on, "a post is shown")?;
+    s.film_with("a status opens", 14, 2)?;
+    s.save("a status")?;
+    s.app().board.still = true;
+    expect(s.app().board.open == ["Maya"], "a pool is open")?;
     s.key(Key::Right);
     s.step(&[]);
     s.step(&[]);
     s.press_on("Reply to Maya")?;
-    s.save("words in a post")?;
+    s.save("words in a status")?;
     s.text("At last!");
-    s.save("answering a post")?;
+    s.save("answering a status")?;
     s.key(Key::Enter);
-    expect(s.app().chats[0].messages.last().is_some_and(|m| m.own && m.quote.is_some()), "the answer is in the chat")?;
-    s.key(Key::Escape);
+    expect(s.app().chats[0].messages.last().is_some_and(|m| m.own && m.quote.is_some() && m.text == "At last!"), "the answer is in the chat")?;
+    // More of them side by side, as many as fit.
     s.rest();
+    s.press_on("Tomás")?;
+    s.film_with("a second one", 14, 2)?;
+    s.press_on("Sofia")?;
+    s.film_with("a third one", 14, 2)?;
+    s.save("status side by side")?;
+    expect(s.app().board.open.len() == if small { 2 } else { 3 }, "as many as fit")?;
+    // They are played one after the other, and all of them stay.
+    s.app().board.still = false;
+    for _ in 0..5 {
+        s.rest();
+    }
+    s.save("all were played")?;
+    expect(s.app().board.open.len() == if small { 2 } else { 3 }, "they stay")?;
+    s.app().board.still = true;
+    s.press_on("Close Tomás")?;
+    expect(!s.app().board.open.iter().any(|w| w == "Tomás"), "one is closed")?;
+    for _ in 0..3 {
+        s.key(Key::Escape);
+        s.rest();
+    }
+    if s.app().board.on {
+        s.key(Key::Escape);
+        s.rest();
+    }
+    expect(!s.app().board.on, "Escape closes the pools, then the page")?;
+    s.press_on("Updates")?;
+    s.rest();
+    s.save("some were seen")?;
     // Your own.
-    s.click_on("You")?;
-    s.save("your post")?;
+    s.press_on("You")?;
+    s.rest();
+    s.save("your status")?;
     s.press_on("Delete this post")?;
     s.rest();
     s.press_on("Undo")?;
     s.rest();
     let there = |s: &mut Shots<Pools>| s.app().chats.iter().find(|c| c.row.id == STATUS).is_some_and(|c| c.messages.iter().any(|m| m.own && m.kind == Kind::Photo));
     expect(there(s), "your post is back")?;
-    s.press_on("Add a status")?;
+    s.press_on("Your status")?;
     s.rest();
     s.text("Ferry at nine, who comes along?");
     s.press_on("Color 5")?;
@@ -607,9 +638,44 @@ fn fifth(s: &mut Shots<Pools>) -> Result<(), String> {
     s.press_on("Post")?;
     s.rest();
     s.save("posted")?;
-    if s.find("Lake and weather").is_none() {
-        s.click_on("Updates")?;
+    // A lot of them: the page scrolls, and the row does.
+    s.with(|a, _, _| {
+        let k = a.chats.iter().position(|c| c.row.id == STATUS).unwrap();
+        let (now, pictures) = (crate::app::talk::now(), a.pictures.values().copied().collect::<Vec<_>>());
+        let who: Vec<String> = a.people.keys().filter(|p| !p.contains('@')).cloned().collect();
+        for (n, who) in who.into_iter().enumerate().chain((0..14).map(|n| (n + 40, format!("Somebody {n}")))) {
+            let id = format!("one of many {n}");
+            a.pictures.insert(id.clone(), pictures[n % pictures.len()]);
+            a.chats[k].put(Message { id, chat: STATUS.into(), sender: who, kind: Kind::Photo, time: now - 60_000 * (n as i64 * 17 + 3), heard: n % 3 == 0, ..Default::default() });
+        }
+        a.chats[k].messages.sort_by_key(|m| m.time);
+    });
+    while !s.app().board.open.is_empty() {
+        s.key(Key::Escape);
+        s.rest();
     }
+    s.rest();
+    s.save("a lot of status")?;
+    let c = s.shell().body.center();
+    s.point(c.x, c.y);
+    s.step(&[Event::Scroll(vec2(0.0, -420.0))]);
+    s.rest();
+    s.save("scrolled down")?;
+    s.step(&[Event::Scroll(vec2(0.0, 4_000.0))]);
+    s.rest();
+    s.press_on("Noor")?;
+    s.rest();
+    s.save("one of a lot")?;
+    let at = s.shell().body;
+    s.point(at.min.x + at.width() * 0.62, at.max.y - 52.0);
+    s.step(&[Event::Scroll(vec2(0.0, -300.0))]);
+    s.rest();
+    s.save("the row is scrolled")?;
+    s.key(Key::Escape);
+    s.rest();
+    s.press_on("Channels")?;
+    s.rest();
+    s.save("channels")?;
     // A channel.
     s.click_on("Lake and weather")?;
     s.save("a channel")?;
@@ -619,6 +685,8 @@ fn fifth(s: &mut Shots<Pools>) -> Result<(), String> {
     s.press_on("Undo")?;
     s.rest();
     s.click_on("Updates")?;
+    s.press_on("Channels")?;
+    s.rest();
     s.click_on("Follow a channel")?;
     s.save("follow a channel")?;
     s.press_on("Back")?;
@@ -1560,6 +1628,7 @@ fn twelfth(s: &mut Shots<Pools>) -> Result<(), String> {
     open(s, Page::Calls);
     s.save("favorites to call")?;
     open(s, Page::Updates);
+    s.press_on("Channels")?;
     s.save("channels")?;
     s.press_on("About Lake and weather")?;
     s.rest();
@@ -1575,6 +1644,8 @@ fn twelfth(s: &mut Shots<Pools>) -> Result<(), String> {
     s.rest();
     expect(!s.app().chats[lake].gone, "followed again")?;
 
+    s.press_on("Chats")?;
+    s.rest();
     s.press_on("New chat")?;
     s.rest();
     s.save("new chat with yourself")?;
@@ -1603,6 +1674,20 @@ fn side(s: &mut Shots<Pools>) -> Result<(), String> {
     s.press_on("Dad")?;
     s.rest();
     s.save("two floating chats")?;
+    // What people posted, and the calls, are sheets here.
+    open(s, crate::app::sheets::Page::Updates);
+    s.save("status in the strip")?;
+    expect(!s.app().board.on, "there is no room for the large page")?;
+    s.press_on("Tomás")?;
+    s.film_with("a post beside the strip", 12, 2)?;
+    s.save("a post beside the strip")?;
+    expect(s.app().look.panel.on, "a post is shown")?;
+    s.key(Key::Escape);
+    s.rest();
+    open(s, crate::app::sheets::Page::Calls);
+    s.save("calls in the strip")?;
+    s.key(Key::Escape);
+    s.rest();
     expect(s.find("Video call Dad").is_some(), "a video call can start here")?;
     let most = if small { 1 } else { 2 };
     expect(s.app().shown.open.len() == most, "as many as fit float")?;
