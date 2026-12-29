@@ -169,6 +169,10 @@ impl React {
     pub fn clear(&mut self) {
         *self = Self::default();
     }
+    pub(super) fn rows_moving(&self) -> bool {
+        self.marks.values().any(|m| m.dip.value != 0.0)
+    }
+
     /// How far a message is pushed down just now, and how much it is lit.
     pub fn dip(&self, id: &str) -> (f32, f32) {
         self.marks.get(id).map_or((0.0, 0.0), |m| (m.dip.value, m.glow.value))

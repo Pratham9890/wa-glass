@@ -1706,6 +1706,22 @@ fn side(s: &mut Shots<Pools>) -> Result<(), String> {
     }
     // To the edge: half a drop.
     let from = s.find("Dad").ok_or("no Dad")?.center();
+    // Move faster than the spring can follow. The contents must stay visible
+    // both while crossing the screen and when reversing direction.
+    s.point(from.x, from.y);
+    s.step(&[Event::PointerDown]);
+    let width = s.app().flow.wide[2];
+    for x in [screen.center().x - 280.25, screen.center().x + 64.75, from.x] {
+        s.step(&[Event::PointerMoved(vec2(x, from.y))]);
+        for _ in 0..4 {
+            s.step(&[]);
+            expect(s.find("Message Dad").is_some(), "chat contents stay visible during a fast drag")?;
+            expect(s.app().flow.wide[2] == width, "dragging keeps the text layout width")?;
+        }
+    }
+    s.let_go();
+    s.rest();
+    let from = s.find("Dad").ok_or("no Dad after the drag")?.center();
     s.hold(from, vec2(10.0, screen.center().y - 90.0));
     s.let_go();
     s.film_with("a chat is tucked in", 12, 3)?;

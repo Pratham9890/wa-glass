@@ -14,8 +14,10 @@ use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_UNKNOWN;
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
 use windows::Win32::Graphics::Dxgi::*;
-use windows::Win32::Graphics::Gdi::{HMONITOR, MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
+use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, HMONITOR, MONITORINFO, MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
 use windows::Win32::UI::WindowsAndMessaging::{
+    GetForegroundWindow, GetWindowLongW, GetWindowRect, GWL_EXSTYLE, IsIconic, IsWindowVisible,
+    WS_EX_LAYERED, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
     SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
 };
 use windows::core::{Interface, Result};
@@ -40,6 +42,8 @@ pub struct Patch {
 
 #[derive(Default)]
 pub struct Inbox {
+    /// Visible glass and sampling margin, in desktop pixels, when stationary.
+    pub region: Option<RECT>,
     pub full: Option<Full>,
     pub patches: Vec<Patch>,
     pub status: String,
@@ -54,6 +58,22 @@ pub struct Capture {
 }
 
 impl Capture {
+    pub fn follow(&self, ctx: &rust_glass::context::Context, parts: &[[i32; 4]]) {
+        let region = if ctx.window_side && !ctx.wants_repaint() {
+            let (x, y) = ctx.window_pos;
+            let pad = (128.0 * ctx.pixels_per_point).ceil() as i32;
+            parts.iter().copied().map(|[l, t, w, h]| RECT {
+                left: x + l - pad, top: y + t - pad, right: x + l + w + pad, bottom: y + t + h + pad,
+            }).reduce(|a, b| RECT {
+                left: a.left.min(b.left), top: a.top.min(b.top),
+                right: a.right.max(b.right), bottom: a.bottom.max(b.bottom),
+            })
+        } else {
+            None
+        };
+        self.inbox.lock().unwrap().region = region;
+    }
+
     pub fn start(hwnd: isize, waker: Option<Waker>) -> Self {
         let inbox = Arc::new(Mutex::new(Inbox { status: "starting".into(), ..Default::default() }));
         let paused = Arc::new(AtomicBool::new(false));
@@ -64,8 +84,8 @@ impl Capture {
         }
         std::thread::spawn(move || {
             loop {
-                if paused.load(Ordering::Relaxed) {
-                    std::thread::sleep(Duration::from_millis(40));
+                if paused.load(Ordering::Relaxed) || obscured(HWND(hwnd as _)) {
+                    std::thread::sleep(Duration::from_millis(100));
                     continue;
                 }
                 if let Err(e) = session(HWND(hwnd as _), &inbox, &paused, waker.as_ref()) {
@@ -123,6 +143,42 @@ fn find_output(monitor: HMONITOR) -> Result<(IDXGIAdapter1, IDXGIOutput1, RECT)>
     Err(DXGI_ERROR_NOT_FOUND.into())
 }
 
+// Only suspend the desktop feed. The connection, tray and call handlers
+// must still be able to wake the application.
+fn obscured(hwnd: HWND) -> bool {
+    // SAFETY: Windows validates both handles. Failed queries keep capture on.
+    unsafe {
+        if IsIconic(hwnd).as_bool() || !IsWindowVisible(hwnd).as_bool() {
+            return true;
+        }
+        let front = GetForegroundWindow();
+        if front == hwnd || front.0.is_null()
+            || GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0
+            || GetWindowLongW(front, GWL_EXSTYLE) as u32 & (WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0) != 0
+            || !IsWindowVisible(front).as_bool() || IsIconic(front).as_bool()
+        {
+            return false;
+        }
+        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let mut r = RECT::default();
+        let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        GetMonitorInfoW(monitor, &mut info).as_bool() && GetWindowRect(front, &mut r).is_ok()
+            && covers(r, info.rcMonitor)
+    }
+}
+
+fn covers(r: RECT, screen: RECT) -> bool {
+    r.left <= screen.left && r.top <= screen.top && r.right >= screen.right && r.bottom >= screen.bottom
+}
+
+fn clipped(r: RECT, limit: RECT) -> Option<RECT> {
+    let part = RECT {
+        left: r.left.max(limit.left), top: r.top.max(limit.top),
+        right: r.right.min(limit.right), bottom: r.bottom.min(limit.bottom),
+    };
+    (part.left < part.right && part.top < part.bottom).then_some(part)
+}
+
 /// Captures one monitor until the window moves to another, capture is paused
 /// or Windows ends it, for example at a resolution change.
 fn session(hwnd: HWND, inbox: &Mutex<Inbox>, paused: &AtomicBool, waker: Option<&Waker>) -> Result<()> {
@@ -169,21 +225,22 @@ fn session(hwnd: HWND, inbox: &Mutex<Inbox>, paused: &AtomicBool, waker: Option<
         // area of this window as changed each time it draws.
         let mut shown = vec![0u8; (w * h * 4) as usize];
         let mut first = true;
+        let mut previous = full_rect(w, h);
         let mut wait = Duration::ZERO;
         loop {
             std::thread::sleep(wait);
-            if paused.load(Ordering::Relaxed)
+            if paused.load(Ordering::Relaxed) || obscured(hwnd)
                 || MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) != monitor
             {
                 return Ok(());
             }
-            let busy = {
+            let (busy, region) = {
                 let i = inbox.lock().unwrap();
-                i.full.is_some() || !i.patches.is_empty()
+                (i.full.is_some() || !i.patches.is_empty(), i.region)
             };
             if busy {
                 // Windows keeps adding up what changed in the meantime.
-                std::thread::sleep(Duration::from_millis(1));
+                std::thread::sleep(Duration::from_millis(4));
                 continue;
             }
             let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
@@ -198,7 +255,28 @@ fn session(hwnd: HWND, inbox: &Mutex<Inbox>, paused: &AtomicBool, waker: Option<
                 dup.ReleaseFrame()?;
                 continue;
             }
-            let rects = if first { vec![full_rect(w, h)] } else { changed_rects(&dup, &info, w, h) };
+            // A game may change every pixel, even when only the notch is
+            // visible. Clip before GPU readback. Refresh newly exposed areas
+            // even if Windows has no new damage there.
+            let screen = full_rect(w, h);
+            let limit = if first { screen } else {
+                region.and_then(|r| clipped(r, area)).map_or(screen, |r| RECT {
+                    left: r.left - area.left, top: r.top - area.top,
+                    right: r.right - area.left, bottom: r.bottom - area.top,
+                })
+            };
+            let rects = if first || !covers(previous, limit) {
+                vec![limit]
+            } else {
+                let mut changes = changed_rects(&dup, &info, w, h);
+                changes.retain_mut(|r| {
+                    let Some(part) = clipped(*r, limit) else { return false };
+                    *r = part;
+                    true
+                });
+                changes
+            };
+            previous = limit;
             if let Some(res) = &resource {
                 let tex: ID3D11Texture2D = res.cast()?;
                 for r in &rects {
@@ -274,6 +352,25 @@ fn session(hwnd: HWND, inbox: &Mutex<Inbox>, paused: &AtomicBool, waker: Option<
 
 fn full_rect(w: u32, h: u32) -> RECT {
     RECT { left: 0, top: 0, right: w as i32, bottom: h as i32 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn notch_limits_readback_and_expanding_refreshes_the_desktop() {
+        let screen = full_rect(2560, 1440);
+        let notch = RECT { left: 2300, top: 400, right: 2760, bottom: 900 };
+        let part = clipped(screen, notch).unwrap();
+        assert_eq!((part.left, part.right), (2300, 2560));
+        assert!(clipped(full_rect(2300, 1440), notch).is_none());
+        assert!(covers(screen, part));
+        assert!(!covers(part, screen));
+        let other = RECT { left: -1920, top: 0, right: 0, bottom: 1080 };
+        assert!(!covers(screen, other));
+        assert!(clipped(other, screen).is_none());
+    }
 }
 
 /// Where the desktop changed since the last frame, clipped to the monitor.

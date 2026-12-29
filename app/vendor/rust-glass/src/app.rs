@@ -94,6 +94,8 @@ pub trait App {
     /// Describes the whole interface for this frame. Runs only when something
     /// changed or an animation is running.
     fn update(&mut self, ctx: &mut Context, info: &FrameInfo);
+    /// Final glass bounds in window pixels, once the layers have been flattened.
+    fn glass_region(&mut self, _ctx: &Context, _parts: &[[i32; 4]]) {}
     /// Called when another thread woke the window, even while it is minimized
     /// and [`App::update`] does not run.
     fn woken(&mut self) {}
@@ -547,8 +549,11 @@ impl<A: App> Host<A> {
         }
         if let Some(f) = &mut self.float {
             if f.side {
-                f.shape_parts(&live.window, self.ctx.glass_parts(), self.ctx.wants_repaint());
+                let parts = self.ctx.glass_parts();
+                self.app.glass_region(&self.ctx, &parts);
+                f.shape_parts(&live.window, parts, self.ctx.wants_repaint());
             } else {
+                self.app.glass_region(&self.ctx, &[]);
                 f.shape_window(&live.window);
             }
         }

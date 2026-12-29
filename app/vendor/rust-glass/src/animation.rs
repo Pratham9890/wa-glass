@@ -107,6 +107,10 @@ impl Spring {
             *self = Spring::new(target);
             return false;
         }
+        // Most springs in a large contact list are already at rest.
+        if self.value == target && self.velocity == 0.0 {
+            return false;
+        }
         let w = std::f32::consts::TAU / tuning.response.max(0.01);
         let z = tuning.damping.clamp(0.05, 1.0);
         let x0 = self.value - target;

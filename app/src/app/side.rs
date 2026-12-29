@@ -301,11 +301,9 @@ impl Pools {
         }
     }
 
-    /// Where the people, the floating chats and the tucked ones go.
-    fn lay_out(&mut self, area: Rect, strip: Rect, drop: Rect) {
-        self.shown.full = None;
-        self.shown.trim(room_for(area));
-        self.side.tucked.retain(|k, _| !self.shown.open.contains(k));
+    // Moving an open chat affects only the other floating chats. The strip,
+    // search results and tucked contacts keep their existing targets.
+    fn floating(&mut self, area: Rect, strip: Rect) -> (Vec<(usize, Rect)>, Option<usize>) {
         let size = vec2(CHAT.x.min(area.width() - 24.0), CHAT.y.min(area.height() - 24.0));
         // The strip needs its place while it is open.
         let mut free = area.shrink(10.0);
@@ -340,6 +338,15 @@ impl Pools {
             let p = if held == Some(k) { self.side.spots[&k] } else { p };
             chats.push((k, Rect::from_center_size(p, size)));
         }
+        (chats, held)
+    }
+
+    /// Where the people, the floating chats and the tucked ones go.
+    fn lay_out(&mut self, area: Rect, strip: Rect, drop: Rect) {
+        self.shown.full = None;
+        self.shown.trim(room_for(area));
+        self.side.tucked.retain(|k, _| !self.shown.open.contains(k));
+        let (chats, held) = self.floating(area, strip);
 
         let half = TUCKED * 0.5;
         let mut tucked: Vec<(usize, Vec2)> = Vec::new();
@@ -373,7 +380,7 @@ impl Pools {
         } else {
             Vec::new()
         };
-        self.flow.side = Some(flow::Side { chats, tucked, cells, face: FACE, tucked_size: TUCKED, drop: if self.side.open { strip.center() } else { drop.center() }, held });
+        self.flow.side = Some(flow::Side { chats, width: CHAT.x.min(area.width() - 24.0), tucked, cells, face: FACE, tucked_size: TUCKED, drop: if self.side.open { strip.center() } else { drop.center() }, held });
     }
 
     /// The drop at the edge, or the buttons of the strip. Below everything
@@ -498,9 +505,14 @@ impl Pools {
         // From its drop to its middle.
         let mid = p + d.off + size * 0.5 - vec2(flow::INSET, flow::RISE);
         if !done {
-            if open && d.moved {
+            if open && d.moved && self.side.spots.get(&k) != Some(&mid) {
                 self.side.spots.insert(k, mid);
-                self.dirty = true;
+                if !self.dirty && self.flow.side.is_some() && self.flow.drain.is_none() {
+                    let (chats, held) = self.floating(area, self.strip(area));
+                    self.flow.move_floating(chats, held, ctx.theme.reduce_motion);
+                } else {
+                    self.dirty = true;
+                }
             }
             return open;
         }

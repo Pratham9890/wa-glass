@@ -76,6 +76,9 @@ impl Row {
 pub struct Measured {
     key: (u32, u32, u32, usize),
     rows: Rc<Vec<Row>>,
+    photos: Rc<Vec<usize>>,
+    tallest: f32,
+    last_own: Option<usize>,
     total: f32,
 }
 
@@ -111,10 +114,14 @@ impl Pools {
     pub(super) fn chat(&mut self, ctx: &mut Context, shell: &mut Shell, layer: usize, k: usize) {
         let b = self.flow.blobs[k];
         let on = self.flow.wide[k] > 0.0;
-        // Words come late and go at once, so two chats are never read at the
-        // same place while they pass each other.
-        // They also wait until the glass is nearly where it belongs.
-        let seen = if on { ((b.opened() - 0.45) / 0.5).min(1.25 - b.away() / 90.0) } else { (b.opened() - 0.78) / 0.2 }.clamp(0.0, 1.0);
+        // Floating chats follow the pointer with a spring. Distance to the
+        // target is not a measure of visibility while they move or settle.
+        let seen = if on {
+            let opening = (b.opened() - 0.45) / 0.5;
+            if shell.side() { opening } else { opening.min(1.25 - b.away() / 90.0) }
+        } else {
+            (b.opened() - 0.78) / 0.2
+        }.clamp(0.0, 1.0);
         if seen <= 0.0 {
             return;
         }
@@ -240,7 +247,10 @@ impl Pools {
         let key = (self.chats[k].version, inner.to_bits(), self.size.to_bits(), self.chats[k].messages.len());
         if self.rows[k].key != key {
             let (rows, total) = self.measure(ui, &self.chats[k], inner);
-            self.rows[k] = Measured { key, rows: Rc::new(rows), total };
+            let photos = rows.iter().enumerate().filter_map(|(i, r)| (r.photo > 0.0).then_some(i)).collect();
+            let tallest = rows.iter().map(|r| r.size.y).fold(0.0, f32::max);
+            let last_own = rows.iter().rposition(|r| r.own);
+            self.rows[k] = Measured { key, rows: Rc::new(rows), photos: Rc::new(photos), tallest, last_own, total };
         }
         (self.rows[k].rows.clone(), self.rows[k].total)
     }
@@ -315,23 +325,31 @@ impl Pools {
         let mask = ui.painter().add_mask(list, 0.0, false, feather);
         let before = std::mem::replace(&mut ui.mask, mask);
         self.older_words(ui, list, k, top);
-        let last = self.chats[k].messages.iter().rposition(|m| m.own);
+        let last = self.rows[k].last_own;
         let mut seen: Vec<(usize, Rect)> = Vec::new();
         let (mut looked, mut file) = (Vec::new(), None);
         let (mut lift, mut answer, mut menu, mut does, mut again, mut front) = (None, None, None, None, None, false);
         let live = self.shown.focus == Some(k);
         // Some are being ticked: then a click does nothing else.
         let (choosing, mut tick) = (self.choice.is_in(&self.chats[k].row.id), None);
-        // Out of sight, only photos are of interest.
-        for (i, row) in rows.iter().enumerate() {
-            let glow = self.react.dip(&self.chats[k].messages[i].id).1.max(self.list.glow(&self.chats[k].messages[i].id));
+        // Preserve offscreen return targets for the photo viewer.
+        for &i in self.rows[k].photos.iter() {
+            let r = self.rest(k, i, &rows[i], list, top);
+            self.thumbs.insert((k, i), thumb(r, &rows[i]));
+        }
+        // Row starts are ordered, including side-by-side album tiles. Allow
+        // for the tallest row crossing the top, and fall back during reflow.
+        let (start, end) = if self.gaps.is_empty() && !self.react.rows_moving() {
+            let tallest = self.rows[k].tallest;
+            (rows.partition_point(|r| top + r.y + tallest + FOOT <= list.min.y),
+             rows.partition_point(|r| top + r.y - DAY < list.max.y))
+        } else {
+            (0, count)
+        };
+        for (i, row) in rows.iter().enumerate().take(end).skip(start) {
             let r = self.rest(k, i, row, list, top);
             let (b, y) = (row.body(r), r.min.y);
             let near = r.max.y + FOOT > list.min.y && r.min.y - DAY < list.max.y;
-            if row.photo > 0.0 {
-                // Also when it is out of sight, so a photo finds back.
-                self.thumbs.insert((k, i), thumb(r, row));
-            }
             if !near {
                 continue;
             }
@@ -348,8 +366,8 @@ impl Pools {
             if !m.reactions.is_empty() {
                 self.react.know(&m.id, &m.reactions);
             }
-            let mut lit = glow;
             let found = self.list.glow(&m.id);
+            let mut lit = self.react.dip(&m.id).1.max(found);
             if found > 0.01 && row.own {
                 ui.painter().stroke(b.expand(3.0), BODY + 3.0, 2.0, Color::white(0.8 * found));
             }
