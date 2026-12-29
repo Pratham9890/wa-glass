@@ -556,11 +556,7 @@ fn file_uri(path: &Path) -> String {
 }
 
 fn toast(note: &Note) -> String {
-    let mut xml = String::from("<toast launch=\"open\"");
-    if note.silent {
-        xml.push_str(" silent=\"true\"");
-    }
-    xml.push_str("><visual><binding template=\"ToastGeneric\"><text>");
+    let mut xml = String::from("<toast launch=\"open\"><visual><binding template=\"ToastGeneric\"><text>");
     xml.push_str(&safe(&note.title));
     xml.push_str("</text><text>");
     xml.push_str(&safe(&note.text));
@@ -573,6 +569,9 @@ fn toast(note: &Note) -> String {
         xml.push_str("<actions><input id=\"reply\" type=\"text\" placeHolderContent=\"");
         xml.push_str(&safe(hint));
         xml.push_str("\"/><action content=\"Send\" activationType=\"foreground\" arguments=\"reply\" hint-inputId=\"reply\"/></actions>");
+    }
+    if note.silent {
+        xml.push_str("<audio silent=\"true\"/>");
     }
     xml.push_str("</toast>");
     xml
@@ -592,6 +591,17 @@ fn answered(args: &Option<IInspectable>) -> Option<String> {
         return None;
     }
     Some(text)
+}
+
+fn check_setting(setting: windows::core::Result<NotificationSetting>) -> Result<(), String> {
+    match setting {
+        Ok(NotificationSetting::Enabled) => Ok(()),
+        Ok(_) => Err("Messages are switched off: Settings, System, Notifications, for this app.".into()),
+        // On first use Windows may create the app's settings only after Show.
+        // Let Windows apply its defaults to that first notification.
+        Err(e) if e.code() == windows::Win32::Foundation::ERROR_NOT_FOUND.to_hresult() => Ok(()),
+        Err(e) => Err(format!("Windows does not say whether messages are on: {}", e.message())),
+    }
 }
 
 /// Shows a message of Windows about one chat, in place of the last one of that
@@ -614,13 +624,7 @@ pub fn notify(note: &Note, heard: impl Fn(Heard) + Send + Sync + 'static) -> Res
     let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
     let notifier = ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(&app))
         .map_err(|e| format!("Windows knows no app called “{app}”: {}", e.message()))?;
-    match notifier.Setting() {
-        Ok(setting) if setting.0 == NotificationSetting::Enabled.0 => {}
-        Ok(_) => {
-            return Err("Messages are switched off: Settings, System, Notifications, for this app.".into());
-        }
-        Err(e) => return Err(format!("Windows does not say whether messages are on: {}", e.message())),
-    }
+    check_setting(notifier.Setting())?;
     let xml = XmlDocument::new().map_err(|e| format!("Windows has no use for the message: {}", e.message()))?;
     xml.LoadXml(&HSTRING::from(toast(note)))
         .map_err(|e| format!("Windows does not take the text of the message: {}", e.message()))?;
@@ -780,6 +784,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn first_notification_can_create_settings_but_cannot_override_them() {
+        use windows::Win32::Foundation::{ERROR_NOT_FOUND, E_ACCESSDENIED};
+        use windows::core::Error;
+        assert!(check_setting(Err(Error::from_hresult(ERROR_NOT_FOUND.to_hresult()))).is_ok());
+        assert!(check_setting(Ok(NotificationSetting::Enabled)).is_ok());
+        assert!(check_setting(Ok(NotificationSetting::DisabledForApplication)).is_err());
+        assert!(check_setting(Ok(NotificationSetting::DisabledForUser)).is_err());
+        assert!(check_setting(Err(Error::from_hresult(E_ACCESSDENIED))).is_err());
+    }
+
+    #[test]
     fn messages_are_safe_text() {
         let page = Some(("Open & see".to_string(), "https://example.com/a?b=1&c=2".to_string()));
         let m = Message { title: "A & B".into(), text: "<1>".into(), page, ..Default::default() };
@@ -814,7 +829,7 @@ mod tests {
         assert!(x.contains("<text>Ann &amp; Bo</text><text>&quot;&lt;hi&gt;&quot;</text>"));
         assert!(x.contains("hint-crop=\"circle\"") && x.contains("file:///C:/faces/a b.png"));
         assert!(x.contains("placeHolderContent=\"Write &lt;here&gt;\""));
-        assert!(x.contains("arguments=\"reply\"") && x.contains("silent=\"true\""));
+        assert!(x.contains("arguments=\"reply\"") && x.contains("<audio silent=\"true\"/>"));
         // Without an answer field and with sound, neither is there.
         let plain = Note { reply: None, image: None, silent: false, ..note };
         let x = toast(&plain);
