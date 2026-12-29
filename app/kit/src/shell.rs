@@ -867,6 +867,12 @@ impl<A: GlassApp> Host<A> {
 }
 
 impl<A: GlassApp> App for Host<A> {
+    fn glass_region(&mut self, ctx: &Context, parts: &[[i32; 4]]) {
+        if let Some(capture) = &self.shell.capture {
+            capture.follow(ctx, parts);
+        }
+    }
+
     fn window_created(&mut self, window: &rust_glass::winit::window::Window) {
         if let Ok(h) = window.window_handle()
             && let RawWindowHandle::Win32(h) = h.as_raw()

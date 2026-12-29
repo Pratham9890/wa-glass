@@ -430,6 +430,9 @@ pub struct Flow {
 /// Places in side mode.
 pub struct Side {
     pub chats: Vec<(usize, Rect)>,
+    // A translation can change max.x - min.x by a fraction of a pixel.
+    // Keep the layout width independent of those rounding errors.
+    pub width: f32,
     pub tucked: Vec<(usize, Vec2)>,
     /// For everybody else, as far as there are some.
     pub cells: Vec<Vec2>,
@@ -715,6 +718,18 @@ impl Flow {
         }
     }
 
+    pub(super) fn move_floating(&mut self, chats: Vec<(usize, Rect)>, held: Option<usize>, snap: bool) {
+        let Some(side) = &mut self.side else { return };
+        side.chats = chats;
+        side.held = held;
+        for &(k, r) in &side.chats {
+            let b = &mut self.blobs[k];
+            b.chat_to(r, 0.0);
+            b.held = held == Some(k);
+            if snap { b.snap(); }
+        }
+    }
+
     fn arrange_side(&mut self, shown: &Shown, group: &[bool], snap: bool) {
         let Some(side) = self.side.take() else { return };
         self.wide.fill(0.0);
@@ -723,7 +738,7 @@ impl Flow {
         for &(k, r) in &side.chats {
             self.blobs[k].chat_to(r, if side.held == Some(k) { 0.0 } else { first });
             self.blobs[k].held = side.held == Some(k);
-            self.wide[k] = r.width();
+            self.wide[k] = side.width;
         }
         for &(k, p) in &side.tucked {
             self.blobs[k].drop_to(p, side.tucked_size, false, 0.0);
