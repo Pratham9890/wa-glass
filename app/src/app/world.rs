@@ -51,6 +51,32 @@ pub enum Back {
     Problem(String),
 }
 
+/// Incremental badge delta while the window is asleep. A read receipt
+/// only clears pending messages in that account, even for a shared chat.
+#[derive(Default)]
+struct Pending {
+    by_account: HashMap<String, HashMap<PersonId, u32>>,
+    total: u32,
+}
+
+impl Pending {
+    fn record(&mut self, key: &str, news: &News) {
+        match news {
+            News::Message(m) if !m.own && !m.edited && is_chat(&m.chat) => {
+                let chats = self.by_account.entry(key.to_owned()).or_default();
+                *chats.entry(m.chat.clone()).or_default() += 1;
+                self.total += 1;
+            }
+            News::Read { chat } => {
+                if let Some(n) = self.by_account.get_mut(key).and_then(|chats| chats.remove(chat)) {
+                    self.total -= n;
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 pub struct Office {
     pub all: Vec<Acc>,
     /// The account that is shown.
@@ -67,6 +93,7 @@ pub struct Office {
     typing_since: HashMap<usize, f64>,
     /// Came while the window was hidden.
     held: Vec<(String, News)>,
+    pending: Pending,
 }
 
 impl Office {
@@ -82,10 +109,15 @@ impl Office {
             writing: None,
             typing_since: HashMap::new(),
             held: Vec::new(),
+            pending: Pending::default(),
         }
     }
     pub fn acc(&self) -> Option<&Acc> {
         self.all.get(self.now)
+    }
+    fn hold(&mut self, key: String, news: News) {
+        self.pending.record(&key, &news);
+        self.held.push((key, news));
     }
     pub fn key(&self) -> String {
         self.acc().map_or(String::new(), |a| a.info.key.clone())
@@ -291,7 +323,7 @@ impl Pools {
             .map(|(n, a)| {
                 let mut i = a.info.clone();
                 if n == self.office.now {
-                    i.unread = self.chats.iter().filter(|c| !c.gone && !c.row.locked && is_chat(&c.row.id)).map(|c| c.row.unread).sum();
+                    i.unread = self.teller.current_unread;
                 }
                 i
             })
@@ -622,6 +654,7 @@ impl Pools {
             ctx.request_repaint();
         }
         self.listen(shell);
+        self.office.pending = Pending::default();
         for (key, news) in std::mem::take(&mut self.office.held) {
             let Some(n) = self.office.all.iter().position(|a| a.info.key == key) else { continue };
             self.heard(ctx, shell, n, news);
@@ -958,22 +991,14 @@ impl Pools {
                     _ => {}
                 }
             }
-            self.office.held.push((key, news));
+            self.office.hold(key, news);
         }
         self.tell_done(shell);
     }
 
     /// How many messages wait that the window does not know yet.
     pub(super) fn held_new(&self) -> u32 {
-        let mut by: HashMap<&str, u32> = HashMap::new();
-        for (_, news) in &self.office.held {
-            match news {
-                News::Message(m) if !m.own && !m.edited && is_chat(&m.chat) => *by.entry(&m.chat).or_default() += 1,
-                News::Read { chat } => _ = by.remove(chat.as_str()),
-                _ => {}
-            }
-        }
-        by.values().sum()
+        self.office.pending.total
     }
 
     /// An answer written in a message of Windows.
@@ -987,8 +1012,8 @@ impl Pools {
         let message = Message { id: link::new_id(), chat: chat.into(), sender: a.me.clone(), own: true, time: super::talk::now(), text: text.into(), ..Default::default() };
         link.ask(Ask::Read(chat.into()));
         link.ask(Ask::Send { message: message.clone(), answers: None });
-        self.office.held.push((key.into(), News::Message(message)));
-        self.office.held.push((key.into(), News::Read { chat: chat.into() }));
+        self.office.hold(key.into(), News::Message(message));
+        self.office.hold(key.into(), News::Read { chat: chat.into() });
     }
 
     pub(super) fn ask_of(&self, n: usize, what: Ask) {
@@ -1059,4 +1084,25 @@ fn read_face(tell: &glass_kit::jobs::Tell<Back>, key: &str, id: PersonId, file: 
     let Ok(i) = image::load_from_memory(&data) else { return true };
     let i = i.thumbnail_exact(192, 192).to_rgba8();
     tell.send(Back::Face { key: key.into(), id, size: (i.width(), i.height()), rgba: i.into_raw() })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hidden_reads_only_clear_the_matching_chat_and_account() {
+        let mut pending = Pending::default();
+        let incoming = News::Message(Message { chat: "chat".into(), ..Default::default() });
+        for _ in 0..1000 { pending.record("a", &incoming); }
+        pending.record("b", &incoming);
+        pending.record("a", &News::Message(Message { chat: "other".into(), ..Default::default() }));
+        pending.record("a", &News::Message(Message { chat: "other".into(), own: true, ..Default::default() }));
+        pending.record("a", &News::Message(Message { chat: STATUS.into(), ..Default::default() }));
+        assert_eq!(pending.total, 1002);
+        for _ in 0..2 { pending.record("a", &News::Read { chat: "chat".into() }); }
+        assert_eq!(pending.total, 2);
+        pending.record("b", &News::Read { chat: "chat".into() });
+        assert_eq!(pending.total, 1);
+    }
 }

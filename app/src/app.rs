@@ -914,10 +914,15 @@ impl Pools {
             self.log_out(ctx, shell, &key);
         }
 
-        let all = self.accounts();
-        let now = self.office.acc().map_or(String::new(), |a| a.info.key.clone());
         self.accounts_page.hidden = 1.0 - self.bars.value.clamp(0.0, 1.0);
-        match self.accounts_page.show(ctx, shell, &all, &now) {
+        let action = if self.accounts_page.hidden <= 0.98 || self.accounts_page.panel.there() {
+            let all = self.accounts();
+            let now = self.office.acc().map_or("", |a| a.info.key.as_str());
+            self.accounts_page.show(ctx, shell, &all, now)
+        } else {
+            None
+        };
+        match action {
             Some(accounts::AccountAct::Switch(key)) => {
                 self.accounts_page.panel.close();
                 self.switch(ctx, shell, &key);
@@ -938,7 +943,7 @@ impl Pools {
         }
         if self.login.panel.there() {
             let state = self.office.acc().map_or(Login::Starting, |a| a.info.login.clone());
-            match self.login.show(ctx, shell, &state, all.len() > 1) {
+            match self.login.show(ctx, shell, &state, self.office.all.len() > 1) {
                 Some(login::LoginAct::Phone(p)) => self.ask(Ask::Phone(p)),
                 Some(login::LoginAct::Again) => self.ask(Ask::Again),
                 Some(login::LoginAct::Leave) => self.leave_login(ctx, shell),

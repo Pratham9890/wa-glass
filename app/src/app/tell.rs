@@ -1,7 +1,7 @@
 //! What Windows shows: messages beside the clock, the number on the button in
 //! the taskbar, and the icon while the window is closed.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::Arc;
 
@@ -16,6 +16,24 @@ use crate::notify::{self, Rules};
 /// Older ones came while this PC was off. They are not told one by one.
 const NEW: i64 = 10 * 60_000;
 
+/// A duplicate can only trigger an alert while its message is still new.
+/// Sweep in batches so a burst doesn't scan the whole cache per message.
+#[derive(Default)]
+struct Recent {
+    ids: HashMap<(String, String), i64>,
+    sweep: i64,
+}
+
+impl Recent {
+    fn first(&mut self, account: &str, id: &str, now: i64) -> bool {
+        if now >= self.sweep {
+            self.ids.retain(|_, seen| now - *seen <= NEW);
+            self.sweep = now + 60_000;
+        }
+        self.ids.insert((account.to_owned(), id.to_owned()), now).is_none()
+    }
+}
+
 /// What was done with a message of Windows: the account, the chat, and what.
 type Done = (String, PersonId, tray::Heard);
 
@@ -24,7 +42,9 @@ pub struct Teller {
     /// Closing the window only hides it.
     pub stay: bool,
     jobs: Jobs<Done>,
-    told: HashSet<String>,
+    told: Recent,
+    pub(super) current_unread: u32,
+    pub(super) total_unread: u32,
     /// What came in one chat and was not read is one message of Windows.
     burst: notify::Burst,
     badge: u32,
@@ -43,7 +63,9 @@ impl Teller {
             rules,
             stay: read("stay"),
             jobs: Jobs::new(ctx),
-            told: HashSet::new(),
+            told: Recent::default(),
+            current_unread: 0,
+            total_unread: 0,
             burst: notify::Burst::new(),
             badge: 0,
             ready: false,
@@ -144,6 +166,14 @@ impl Pools {
                 self.teller.go = None;
             }
         }
+        // Once after the queue has drained. The account list, notch and
+        // taskbar all use this same snapshot for the rest of the frame.
+        self.teller.current_unread = self.chats.iter()
+            .filter(|c| c.row.unread > 0 && !c.gone && !c.row.locked && crate::model::is_chat(&c.row.id))
+            .map(|c| c.row.unread).sum();
+        self.teller.total_unread = self.office.all.iter().enumerate().map(|(n, a)| {
+            if n == self.office.now { self.teller.current_unread } else { a.info.unread }
+        }).sum();
         self.count_badge(shell);
     }
 
@@ -185,7 +215,7 @@ impl Pools {
     }
 
     fn count_badge(&mut self, shell: &Shell) {
-        let count = self.accounts().iter().map(|a| a.unread).sum::<u32>() + self.held_new();
+        let count = self.teller.total_unread.saturating_add(self.held_new());
         if count != self.teller.badge && !shell.testing && !self.made_up {
             self.teller.badge = count;
             tray::badge(shell.window, count);
@@ -195,7 +225,8 @@ impl Pools {
     /// A message came in for one of the accounts.
     pub(super) fn tell(&mut self, shell: &Shell, n: usize, m: &Message) {
         let now = talk::now();
-        if shell.testing || self.made_up || m.own || m.edited || matches!(m.kind, Kind::Deleted | Kind::Note) || now - m.time > NEW || !self.teller.told.insert(m.id.clone()) {
+        if shell.testing || self.made_up || m.own || m.edited || matches!(m.kind, Kind::Deleted | Kind::Note) || now - m.time > NEW
+            || !self.teller.told.first(&self.office.all[n].info.key, &m.id, now) {
             return;
         }
         if m.chat == STATUS {
@@ -334,5 +365,21 @@ impl Pools {
             self.teller.burst.read(&group);
             std::thread::spawn(move || tray::withdraw(&group));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn duplicates_are_scoped_to_the_account_and_expire() {
+        let mut recent = Recent::default();
+        assert!(recent.first("a", "shared", 0));
+        assert!(recent.first("b", "shared", 0));
+        assert!(!recent.first("a", "shared", NEW));
+        assert!(recent.first("b", "fresh", NEW + 60_000));
+        assert_eq!(recent.ids.len(), 2);
+        assert!(!recent.first("a", "shared", NEW + 60_000));
     }
 }
