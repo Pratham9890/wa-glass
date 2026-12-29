@@ -10,9 +10,14 @@ use glass_kit::rust_glass::accessibility::Role;
 use super::people::{INK, MILK};
 use super::{Drag, Pools, flow, tap};
 
-/// The drop at the edge, and how much of it is beyond the edge.
+/// The notch at the edge: how far it stands out, how tall it is, how round its
+/// corners are, and how much of it is beyond the edge.
+const OUT: f32 = 46.0;
+const TALL: f32 = 96.0;
+const ROUND: f32 = 17.0;
+const BEYOND: f32 = 30.0;
+/// In your hand it is a drop.
 const DROP: f32 = 78.0;
-const BEYOND: f32 = 29.0;
 const STRIP: f32 = 236.0;
 /// The row of buttons at the top of the strip.
 pub const TOP: f32 = 62.0;
@@ -134,14 +139,14 @@ impl Pools {
         Rect::from_min_size(vec2(x, mid - h * 0.5), vec2(STRIP, h))
     }
     fn edge_drop(&self, area: Rect) -> Rect {
-        let size = DROP + 40.0 * self.hand.swell.value;
-        let half = size * 0.5;
+        let size = vec2(OUT + BEYOND, TALL) + vec2(12.0, 26.0) * self.hand.swell.value;
+        let half = size.y * 0.5;
         let y = (area.min.y + self.side.y * area.height()).clamp(area.min.y + half + 12.0, area.max.y - half - 12.0);
-        let inside = half - BEYOND + 9.0 * self.side.over.value;
+        let inside = size.x * 0.5 - BEYOND + 7.0 * self.side.over.value;
         let x = if self.side.right { area.max.x - inside } else { area.min.x + inside };
         // Beyond the edge while the pool with files stands there.
-        let x = if !self.hand.hides { x } else if self.side.right { area.max.x + DROP } else { area.min.x - DROP };
-        Rect::from_center_size(vec2(x, y), Vec2::splat(size))
+        let x = if !self.hand.hides { x } else if self.side.right { area.max.x + size.x } else { area.min.x - size.x };
+        Rect::from_center_size(vec2(x, y), size)
     }
 
     pub(super) fn aside_ends(&mut self, ctx: &mut Context, shell: &mut Shell) {
@@ -277,10 +282,13 @@ impl Pools {
         }
         self.hand_on(ctx, shell);
         let (strip, drop) = (self.strip(area), self.edge_drop(area));
-        let (goal, round) = if self.side.open { (strip, 34.0) } else { (drop, drop.width() * 0.5) };
-        let goal = match self.side.hold {
-            Some((_, off, true)) => Rect::from_center_size(ctx.input.pointer.unwrap_or(self.side.at) + off, goal.size()),
-            _ => goal,
+        let (goal, round) = if self.side.open { (strip, 34.0) } else { (drop, ROUND) };
+        let (goal, round) = match self.side.hold {
+            Some((_, off, true)) => {
+                let (size, round) = if self.side.open { (goal.size(), round) } else { (Vec2::splat(DROP), DROP * 0.5) };
+                (Rect::from_center_size(ctx.input.pointer.unwrap_or(self.side.at) + off, size), round)
+            }
+            _ => (goal, round),
         };
         self.side.at = goal.center();
         // Panels stand beside the strip.
@@ -350,8 +358,8 @@ impl Pools {
             for (k, y) in here {
                 let mut y = y.max(last + TUCKED + 10.0).clamp(area.min.y + half + 10.0, f32::MAX);
                 // Not on the drop of the app.
-                if mine && !self.side.open && (y - drop.center().y).abs() < (DROP + TUCKED) * 0.5 + 8.0 {
-                    let far = (DROP + TUCKED) * 0.5 + 8.0;
+                if mine && !self.side.open && (y - drop.center().y).abs() < (TALL + TUCKED) * 0.5 + 8.0 {
+                    let far = (TALL + TUCKED) * 0.5 + 8.0;
                     y = if y < drop.center().y && drop.center().y - far > last + TUCKED + 10.0 { drop.center().y - far } else { drop.center().y + far };
                 }
                 last = y;
@@ -415,19 +423,21 @@ impl Pools {
             self.strip_open(true);
         }
 
-        let gone = (1.0 - t * 2.5).clamp(0.0, 1.0) * (1.0 - smoothstep(DROP * 1.3, DROP * 2.2, r.width().max(r.height()) - 40.0 * self.hand.swell.value));
+        let gone = (1.0 - t * 2.5).clamp(0.0, 1.0) * (1.0 - smoothstep(TALL * 1.1, TALL * 1.8, r.width().max(r.height()) - 40.0 * self.hand.swell.value));
         if small && let Some(n) = ctx.access_node(id, Role::Button, r, layer) {
             n.label("Open WA Glass");
         }
         if gone > 0.01 {
-            let c = r.center() + vec2(if self.side.right { -13.0 } else { 13.0 }, 0.0);
+            // In the middle of what is seen, one above the other.
+            let seen = r.intersect(ctx.screen);
+            let new = self.accounts().iter().map(|a| a.unread).sum::<u32>();
+            let c = seen.center() + vec2(0.0, if new > 0 { 14.0 } else { 0.0 });
             let mut p = ctx.painter(layer, Rect::EVERYTHING);
             p.opacity = gone;
             p.icon(c, 24.0, Icon::Chat, Color::WHITE);
-            let new = self.accounts().iter().map(|a| a.unread).sum::<u32>();
             if new > 0 {
                 let l = ctx.text.layout(&new.min(999).to_string(), &TextStyle::new(12.0).weight(Weight::Semibold));
-                let c = c + vec2(if self.side.right { -13.0 } else { 13.0 }, -23.0);
+                let c = c - vec2(0.0, 30.0);
                 let b = Rect::from_center_size(c, vec2((l.size.x + 12.0).max(20.0), 20.0));
                 let mut p = ctx.painter(layer, Rect::EVERYTHING);
                 p.opacity = gone;

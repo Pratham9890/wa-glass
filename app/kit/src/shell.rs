@@ -163,6 +163,9 @@ pub struct Shell {
 /// Over how many points a drop runs into the edge of the screen.
 pub const RIM: f32 = 46.0;
 
+/// The same for the notch of side mode: flat in front, curved at its ends.
+const FLARE: f32 = 20.0;
+
 /// The water behind the edge of the screen that a drop grows out of. It is
 /// just outside, so only what runs together with the drop is seen.
 pub fn rim(screen: Rect, at: Vec2, size: f32) -> GlassShape {
@@ -543,7 +546,7 @@ impl Shell {
         if self.aside.is_some() && body.width() < 160.0 && beside {
             // At the edge of the screen it grows out of it.
             let tint = sheet.shapes[0].tint;
-            sheet.shapes.push(rim(ctx.screen, body.center(), body.height()).tint(tint).join((RIM * ((160.0 - body.width()) / 70.0).clamp(0.0, 1.0)).max(0.01)));
+            sheet.shapes.push(rim(ctx.screen, body.center(), body.height() - 40.0).tint(tint).join((FLARE * ((160.0 - body.width()) / 70.0).clamp(0.0, 1.0)).max(0.01)));
             sheet.each = true;
         }
         ctx.prepare_glass(id, &mut sheet, false);

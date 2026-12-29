@@ -11,7 +11,7 @@ rust-glass, no web page. Notes for whoever works on it next, human or AI.
   - `flow.rs` where every drop and chat goes. `water.rs` the glass and faces. `chat.rs` an open chat.
   - `life.rs` new messages, typing, coming forward. `people.rs` made-up people for tests.
   - `panel.rs` a sheet of its own, used by `login.rs`, `accounts.rs`, `pick.rs`, `emoji.rs`, `list.rs`, `parcel.rs`.
-  - `side.rs` side mode: the drop at the edge, the strip, floating chats, and `put_down`: minimized during a call only that
+  - `side.rs` side mode: the notch at the edge (a drop only in your hand), the strip, floating chats, and `put_down`: minimized during a call only that
     is left (`Side::up`), nothing else is drawn. `react.rs` reactions. `photo.rs` a lifted photo, and from one to the next.
   - `hand.rs` a file that is let go at the edge: the people around it, and the pool with preview, caption and Send. It uses
     the files of `parcel.rs`. Letting go never sends, only Send does.

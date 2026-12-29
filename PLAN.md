@@ -62,7 +62,7 @@ Where this section and the page table differ, this section counts: there is no c
   it has come: apart when sent, touching when delivered, back inside once read; the word stays beside the time. Typing is
   three beads that part and join and become the message. Switches and sliders are made of the same liquid.
   Voice messages and photos sent together may follow.
-- **Side mode (stage 2, approved):** the window drains into a half-hidden button at the screen edge, with
+- **Side mode (stage 2, approved):** the window drains into a notch in the screen edge (flat in front, curved at its ends), with
   the unread count. Clicking it opens a panel of drops on that side. The button can be dragged to either edge. Chats float
   over other apps, push each other aside, and tuck into an edge as half a drop when dragged there.
 - **Motion (Medium bounce):** everything runs on springs, can be interrupted at any moment, and nearby glass merges. The

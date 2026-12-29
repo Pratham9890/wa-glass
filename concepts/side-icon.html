@@ -1,0 +1,14 @@
+<!doctype html><meta charset=utf-8><title>Side mode button</title>
+<style>body{margin:0;padding:26px;background:linear-gradient(100deg,#2b2523,#5b4a3d 45%,#33434f);color:#fff;font:15px "Segoe UI",sans-serif;width:708px}
+.r{display:flex;align-items:center;gap:28px;margin:14px 0}.n{width:190px;line-height:1.35}.n b{display:block;font-size:17px}
+.bar{display:flex;gap:42px;padding:0 21px;height:58px;align-items:center;border-radius:29px;border:1px solid #ffffff55;background:#ffffff14}
+svg{fill:none;stroke:#fff;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}svg .f{fill:#fff}</style><div id=o></div>
+<script>
+const box='M8 5 L16 5 C18.2 5 19 5.8 19 8 L19 16 C19 18.2 18.2 19 16 19 L8 19 C5.8 19 5 18.2 5 16 L5 8 C5 5.8 5.8 5 8 5 Z';
+const opts=[['Now','','<path d="M13 5 L6.5 5 C5 5 4 6 4 7.5 L4 16.5 C4 18 5 19 6.5 19 L13 19 M20 7 C16.6 7 15 9.3 15 12 C15 14.7 16.6 17 20 17"/>'],
+['A','The screen, with the drop on its side','<path d="M7 5 L17 5 C19.2 5 20.5 6.3 20.5 8.5 L20.5 15.5 C20.5 17.7 19.2 19 17 19 L7 19 C4.8 19 3.5 17.7 3.5 15.5 L3.5 8.5 C3.5 6.3 4.8 5 7 5 Z"/><path class=f stroke="none" style="stroke:none" d="M20.5 7.6 C20.5 9.4 14.2 8.8 14.2 12 C14.2 15.2 20.5 14.6 20.5 16.4 Z"/>'],
+['B','The drop growing out of the edge','<path d="M18.5 3.5 L18.5 5 C18.5 8.6 8 7.4 8 12 C8 16.6 18.5 15.4 18.5 19 L18.5 20.5"/>'],
+['C','An arrow to the edge','<path d="M19.5 5 L19.5 19 M4.5 12 L15 12 M10.5 7.5 L15 12 L10.5 16.5"/>']];
+const s=(p,z)=>`<svg width=${z} height=${z} viewBox="0 0 24 24">${p}</svg>`;
+const gear='<circle cx=12 cy=12 r=3 /><circle cx=12 cy=12 r=7.5 stroke-dasharray="3.9 2" stroke-width=3 /><circle cx=12 cy=12 r=6.4 />';
+o.innerHTML=opts.map(([n,t,p])=>`<div class=r><div class=n><b>${n}</b>${t}</div>${s(p,72)}<div class=bar>${[gear,p,'<path d="M5 12 L19 12"/>',`<path d="${box}"/>`,'<path d="M6 6 L18 18 M18 6 L6 18"/>'].map(x=>s(x,24)).join('')}</div></div>`).join('')</script>
