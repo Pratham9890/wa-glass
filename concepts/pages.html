@@ -292,6 +292,11 @@ PL.screens.btn=()=>['1  Inside the drop','2  Under the name','3  On its lower ed
  +base(...at[2])+A(at[2][0]-85,at[2][1]-85,170,170,circ(56,164,'phone',44)+circ(114,164,'video',44),'z-index:3')+lab(at[2][0],366,150,'Maya')
  +G(at[3][0]-85,165,170,170,85,`${circ(50,85,'phone',62,'background:#ffffff26;color:#fff')}${circ(120,85,'video',62,'background:#ffffff26;color:#fff')}`,{k:'pool',s:'',t:P[0].c+'38'})+lab(at[3][0],342,150,'Maya');
 SN.push(['btn','Buttons']);
+/* The chosen drawings again, unchanged but for what was asked. */
+const callList=()=>list.map(([k,d,t,w])=>`<div class="row" style="padding:9px 0">${o(k,40)}<div class="sp"><h3 style="${d=='miss'?'color:'+RED:''}">${P[k].n}</h3><div class="row" style="gap:5px;font-size:12.5px;color:${d=='miss'?RED:'var(--t2)'}">${way(d,d=='miss'?RED:'#ffffffc0')}${t}</div></div><span class="s" style="${d=='miss'?'color:'+RED:''}">${w}</span>${b(t.includes('video')?'video':'phone','Call')}</div>`).join('')+`<div class="row" style="margin-top:12px"><button class="act">${ic('plus',17)}New call</button><button class="q">Create a call link</button></div>`;
+PL.screens.fc=()=>{const k=B.calls;B.calls=callList;const h=Q[0]();B.calls=k;return h+A(190-86,250-86,172,172,`<div style="position:absolute;inset:0;border-radius:50%;background:linear-gradient(transparent 34%,#0b1418e0 74%)"></div>${circ(60,136,'phone',40,'color:#fff')}${circ(112,136,'video',40,'color:#fff')}`,'z-index:4')};
+PL.screens.fs=()=>S[1]()+`<div class="a" style="inset:0;pointer-events:none;mask-image:linear-gradient(#000 0 618px,transparent 672px)">${[[16,2,300],[13,4,410],[15,3,640],[10,1,840],[11,2,1050]].map(([k,c,x])=>G(x-42,622,84,84,42,`<div style="position:absolute;inset:7px;border-radius:50%;overflow:hidden;opacity:.62">${scene(c)}</div>`,{k:'drop',t:P[k].c+'40'})).join('')}</div>`;
+SN.push(['fc','Calls chosen'],['fs','Status chosen']);
 S.forEach((f,j)=>{PL.screens['s'+j]=f;SN.push(['s'+j,'Status '+'ABCDEF'[j]])});Q.forEach((f,j)=>{PL.screens['c'+j]=f;SN.push(['c'+j,'Calls '+'ABCDEF'[j]])});
 /* ---------- the glass: a distance field gives bend, rim and shape ---------- */
 const cache={};
