@@ -259,7 +259,7 @@ never comes, so give back errors instead of `unwrap()`.
 These run on threads of their own until they are dropped. Errors come back as words that can be shown.
 
 ```rust,ignore
-use glass_kit::{film, live, ogg, sound};
+use glass_kit::{film, live, ogg, page, sound};
 
 sound::speakers();  sound::mics();                       // Vec<Device>: id and name, "" is the one Windows uses
 let s = sound::Speaker::start("", false, 48000, 1, |out: &mut [i16]| { /* fill it */ true }, |why| {});
@@ -270,6 +270,7 @@ let mut player = sound::Player::new(sound, "", 0.0, 1.0, false);   // pause, go_
 let mut w = ogg::Writer::new()?;  w.add(&samples)?;  let file = w.end()?;      // a voice message
 ogg::read_file(&file)?;  ogg::wave(&samples, 64);        // its samples, and heights for drawing it
 
+let page = page::first(&file, 360);                      // the first page of a PDF, `None` if there is none
 let shot = film::still(&file, 1280)?;                    // the first picture of a video
 let mut f = film::Film::open(&file, 1280, "", true, false);        // plays: picture() in every frame, seek, over
 let mut w = film::Writer::new(&file, 640, 640, 2_000_000, Some(48000))?;  // picture, sound, end: writes an mp4

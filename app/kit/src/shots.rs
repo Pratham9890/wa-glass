@@ -48,6 +48,9 @@ pub struct Shots<A> {
     size: (u32, u32),
 }
 
+/// A PDF with one page and a red square on it, for tests.
+pub const A_PDF: &[u8] = include_bytes!("../art/page.pdf");
+
 impl<A: GlassApp> Shots<A> {
     /// The app itself, to look into it or change it.
     pub fn app(&mut self) -> &mut A {

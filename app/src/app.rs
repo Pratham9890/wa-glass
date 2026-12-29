@@ -32,6 +32,7 @@ mod mention;
 mod options;
 pub mod paint;
 pub mod panel;
+pub mod hand;
 pub mod parcel;
 pub mod people;
 mod photo;
@@ -179,6 +180,7 @@ pub struct Pools {
     /// The small pictures of places and pages, and their shapes.
     small: HashMap<String, (ImageId, f32)>,
     pub parcel: parcel::Parcel,
+    pub hand: hand::Hand,
     round: round::Round,
     pub teller: tell::Teller,
     /// Deleted here, but it can still be undone.
@@ -401,6 +403,7 @@ impl GlassApp for Pools {
             voice: voice::Voice::new(ctx, shell),
             small: HashMap::new(),
             parcel: parcel::Parcel::new(ctx),
+            hand: Default::default(),
             round: round::Round::new(ctx),
             teller: tell::Teller::new(ctx, shell),
             deleted: None,
@@ -450,6 +453,11 @@ impl GlassApp for Pools {
             if asked("--aside") {
                 app.side.show = Some(0);
             }
+            // `--call`: you talk to somebody, to try what Windows does with it.
+            if asked("--call") {
+                let who = app.chats[0].row.id.clone();
+                app.call_out(ctx, shell, &who, false);
+            }
             if asked("--long") {
                 people::fill(&mut app.chats[0], 600);
             }
@@ -474,13 +482,25 @@ impl GlassApp for Pools {
         self.peek_on(ctx);
         self.play(ctx, shell);
         self.people_act(ctx);
-        self.keys(ctx, shell);
+        if self.side.up.is_none() {
+            self.keys(ctx, shell);
+        }
         self.side_on(ctx, shell);
         self.move_on(ctx, shell);
         self.walls_come(ctx);
         let set = std::mem::take(&mut shell.settings_open);
+        // Minimized with a call: that is all there is.
+        let hush = self.side.hush.value.clamp(0.0, 1.0);
+        if hush > 0.98 {
+            self.calling(ctx, shell);
+            self.ringing(ctx, shell);
+            return;
+        }
+        ctx.fade = 1.0 - hush;
+        ctx.ghost = hush > 0.0;
         if self.locked(ctx, shell) {
             // A call can still be heard, answered and ended, without names.
+            (ctx.fade, ctx.ghost) = (1.0, false);
             self.calling(ctx, shell);
             self.ringing(ctx, shell);
             return;
@@ -504,7 +524,7 @@ impl GlassApp for Pools {
         shell.note_high = self.pond.on;
         self.pond(ctx, shell);
         self.quiet_words(ctx, shell, layer);
-        ctx.ghost = false;
+        ctx.ghost = hush > 0.0;
         self.photo(ctx, shell, layer);
         self.message_menu(ctx, shell);
         self.options_menu(ctx, shell);
@@ -512,6 +532,7 @@ impl GlassApp for Pools {
         self.reactions(ctx, shell);
         self.panels(ctx, shell);
         self.look_page(ctx, shell);
+        (ctx.fade, ctx.ghost) = (1.0, false);
         self.calling(ctx, shell);
         self.ringing(ctx, shell);
         self.escape(ctx, shell);
@@ -526,7 +547,15 @@ impl GlassApp for Pools {
     }
 
     fn dropped(&mut self, ctx: &mut Context, shell: &mut Shell, path: &std::path::Path) {
-        self.pack(ctx, shell, path);
+        if self.side.up.is_some() {
+            return;
+        }
+        if self.lock.on {
+            return shell.say("Unlock WA Glass first");
+        }
+        if !self.hand_drop(ctx, shell, path) {
+            self.pack(ctx, shell, path);
+        }
     }
 
     fn pasted(&mut self, _ctx: &mut Context, shell: &mut Shell, size: (u32, u32), pixels: Vec<u8>) {
@@ -566,6 +595,7 @@ impl Pools {
         (self.emoji.packs, self.emoji.dropped) = (Vec::new(), None);
         self.look.panel.close();
         self.list.close();
+        self.hand_off();
         self.parcel.panel.close();
         self.round.panel.close();
         self.round.off();
@@ -758,6 +788,11 @@ impl Pools {
     fn pick_open(&mut self, home: Rect, pass: Vec<Message>) {
         self.pond_close();
         self.pick.several = !pass.is_empty();
+        self.pick.ticks.clear();
+        // Another list: the files wait without one.
+        if self.hand.step == hand::Step::List {
+            self.hand_off();
+        }
         self.pass = pass;
         self.make.card_for = None;
         self.pick_rows = self.pickable();
@@ -778,7 +813,10 @@ impl Pools {
             ctx.request_repaint();
         }
         if self.pick.panel.there() {
-            let title = if !self.pass.is_empty() {
+            let hand = self.hand.step == hand::Step::List;
+            let title = if hand {
+                "Send to"
+            } else if !self.pass.is_empty() {
                 "Forward to"
             } else if self.make.card_for.is_some() {
                 "Send a contact"
@@ -811,6 +849,10 @@ impl Pools {
                     self.ask(Ask::Lookup(phone));
                     ctx.request_repaint();
                 }
+                Some(pick::PickAct::Send(to)) if hand => {
+                    self.pick.panel.close();
+                    self.hand_to(ctx, to);
+                }
                 Some(pick::PickAct::Send(to)) => {
                     self.pick.panel.close();
                     self.pass_on(ctx, shell, to);
@@ -825,6 +867,7 @@ impl Pools {
         self.mention_list(ctx, shell);
         self.list(ctx, shell);
         self.parcel_page(ctx, shell);
+        self.hand_page(ctx, shell);
         self.make_page(ctx, shell);
         self.round_page(ctx, shell);
         self.sheets(ctx, shell);

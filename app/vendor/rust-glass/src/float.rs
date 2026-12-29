@@ -288,7 +288,7 @@ mod sys {
         SetWindowRgn,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetCursorPos, IsIconic, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos,
+        GetCursorPos, IsIconic, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos, ShowWindow,
     };
     use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use winit::window::Window;
@@ -334,6 +334,17 @@ mod sys {
         }
     }
 
+    /// Minimized no more, but the keyboard stays with the other window.
+    pub fn show_quietly(window: &Window) {
+        let Some(hwnd) = hwnd(window) else { return };
+        // SAFETY: the window belongs to this thread.
+        unsafe {
+            if IsIconic(hwnd).as_bool() {
+                let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            }
+        }
+    }
+
     /// Lays the window over the desktop, without the taskbar.
     pub fn cover_desktop(window: &Window) {
         let Some(hwnd) = hwnd(window) else { return };
@@ -363,7 +374,9 @@ mod sys {
     pub fn set_region(_: &Window, _: i32, _: i32, _: i32, _: i32) {}
     pub fn set_regions(_: &Window, _: &[[i32; 4]]) {}
     pub fn cover_desktop(_: &Window) {}
+    pub fn show_quietly(_: &Window) {}
 }
 
-pub(crate) use sys::cover_desktop;
-use sys::{pointer, set_region, set_regions};
+pub(crate) use sys::{cover_desktop, show_quietly};
+pub(crate) use sys::pointer;
+use sys::{set_region, set_regions};

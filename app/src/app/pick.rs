@@ -144,7 +144,9 @@ pub struct PickPage {
     pub several: bool,
     /// "Write to yourself" was clicked.
     pub yourself: bool,
-    ticked: Vec<PersonId>,
+    pub ticked: Vec<PersonId>,
+    /// It opens with these ticked, for the files that are handed over.
+    pub ticks: Vec<PersonId>,
 }
 
 impl PickPage {
@@ -161,7 +163,7 @@ impl PickPage {
             // What is asked about is the number or the name in it, not the words around it.
             self.asked = number(&self.text).or_else(|| username(&self.text)).unwrap_or_else(|| self.text.clone());
             self.list = List::default();
-            self.ticked.clear();
+            self.ticked = std::mem::take(&mut self.ticks);
             self.focus = true;
         }
         self.was = self.panel.on;
@@ -185,7 +187,12 @@ impl PickPage {
             let rise = ui.ctx.animate_bool(Id::new("pick send"), several && !ticked.is_empty(), Tuning::SNAP).clamp(0.0, 1.0);
             if rise > 0.01 {
                 let r = Rect { min: vec2(area.min.x, area.max.y - 44.0 * rise), max: vec2(area.max.x, area.max.y + 44.0 * (1.0 - rise)) };
-                let name = if ticked.len() == 1 { "Forward to one chat".to_string() } else { format!("Forward to {} chats", ticked.len()) };
+                // For files it only says who: nothing is sent here.
+                let name = match ticked.len() {
+                    _ if title == "Send to" => "Done".to_string(),
+                    1 => "Forward to one chat".to_string(),
+                    n => format!("Forward to {n} chats"),
+                };
                 let old = ui.opacity;
                 ui.opacity *= rise;
                 if send_button(ui, r, &name) && !ticked.is_empty() {

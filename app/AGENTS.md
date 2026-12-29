@@ -11,7 +11,10 @@ rust-glass, no web page. Notes for whoever works on it next, human or AI.
   - `flow.rs` where every drop and chat goes. `water.rs` the glass and faces. `chat.rs` an open chat.
   - `life.rs` new messages, typing, coming forward. `people.rs` made-up people for tests.
   - `panel.rs` a sheet of its own, used by `login.rs`, `accounts.rs`, `pick.rs`, `emoji.rs`, `list.rs`, `parcel.rs`.
-  - `side.rs` side mode: the drop at the edge, the strip, floating chats. `react.rs` reactions. `photo.rs` a lifted photo, and from one to the next.
+  - `side.rs` side mode: the notch at the edge (a drop only in your hand), the strip, floating chats, and `put_down`: minimized during a call only that
+    is left (`Side::up`), nothing else is drawn. `react.rs` reactions. `photo.rs` a lifted photo, and from one to the next.
+  - `hand.rs` a file that is let go at the edge: the people around it, and the pool with preview, caption and Send. It uses
+    the files of `parcel.rs`. Letting go never sends, only Send does.
   - `trade.rs` things that take the place of others: `trade` for another page, `row` for lists that sort themselves anew,
     `said` for words that come and go, `count` for numbers. Use these instead of letting anything jump.
   - `media.rs` pictures in chats. `parcel.rs` what is about to be sent. `change.rs` edit, delete, star.
@@ -58,10 +61,10 @@ If plain `cargo` doesn't work: `& "$env:LOCALAPPDATA\glass-tools\cargo.ps1" buil
 
 - `shots.ps1`: all pictures in two sizes, every part at the same time. This is the full run: `--shots` alone takes only
   the first part.
-- `SHOTS_ONLY=second` to `thirteenth`, or `side`, with `--shots`: only those scenes. In side mode grey is where the desktop shows.
+- `SHOTS_ONLY=second` to `fourteenth`, or `side`, with `--shots`: only those scenes. In side mode grey is where the desktop shows.
 - `cargo build --profile quick`: builds faster, for looking at pictures. The exe is in `target\quick\`.
 - `--check file.txt --aside --stand-in` measures side mode, also while the screen is off.
-- `--made-up` starts with made-up people and no connection. `--check file.txt --play --full` measures the speed.
+- `--made-up` starts with made-up people and no connection, with `--call` in a call. `--check file.txt --play --full` measures the speed.
 - `cargo run --release --example try_link -- live 40`: connects the first account and prints only counts.
 - `cargo run --profile quick --example try_files -- number.txt folder`: really sends the files to that number and fetches
   them again. Only with a number the user gave for it.

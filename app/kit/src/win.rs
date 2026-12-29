@@ -124,6 +124,25 @@ pub fn show(h: isize) {
     }
 }
 
+/// Hands the keyboard to the window behind this one, which stays where it is.
+pub fn give_way(h: isize) {
+    if testing() || !in_front(h) {
+        return;
+    }
+    // SAFETY: only looks at windows, Windows checks the handles.
+    unsafe {
+        let mut next = GetWindow(window(h), GW_HWNDNEXT);
+        while let Ok(w) = next {
+            let tool = GetWindowLongW(w, GWL_EXSTYLE) as u32 & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0) != 0;
+            if IsWindowVisible(w).as_bool() && !IsIconic(w).as_bool() && !tool && GetWindowTextLengthW(w) > 0 {
+                let _ = SetForegroundWindow(w);
+                return;
+            }
+            next = GetWindow(w, GW_HWNDNEXT);
+        }
+    }
+}
+
 /// What the button in the taskbar shows.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Bar {

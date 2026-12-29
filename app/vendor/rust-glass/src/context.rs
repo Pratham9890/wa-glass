@@ -362,6 +362,13 @@ pub struct Context {
     /// The window covers the whole desktop and only what is drawn on the
     /// picture of the desktop can be seen, see [`HostCommand::Side`].
     pub window_side: bool,
+    /// WA Glass: something has to stay on the screen when the window is
+    /// minimized. It comes back at once, and `put_down` says so.
+    pub stays_up: bool,
+    /// WA Glass: files are held over the window, or let go, here.
+    pub files_over: Option<Vec2>,
+    /// See [`Self::stays_up`]. Whoever acts on it sets it back.
+    pub put_down: bool,
     /// That picture, and which of its pixels is at the top left.
     pub window_desk: Option<(ImageId, [f32; 2])>,
     /// Caret of the focused text field, where an input method shows its
@@ -460,6 +467,9 @@ impl Context {
             window_pos: (0, 0),
             window_place: None,
             window_side: false,
+            stays_up: false,
+            files_over: None,
+            put_down: false,
             window_desk: None,
             window_goal: None,
             window_shape: None,

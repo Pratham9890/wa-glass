@@ -1687,6 +1687,181 @@ fn side(s: &mut Shots<Pools>) -> Result<(), String> {
     Ok(())
 }
 
+/// Real time, and as many frames as that has: with many scenes at once they
+/// are slow.
+fn later(s: &mut Shots<Pools>, seconds: f32) {
+    s.wait(seconds);
+    for _ in 0..(seconds * 60.0) as usize {
+        s.step(&[]);
+    }
+}
+
+/// A call that stays when the window is minimized, and files that are handed
+/// over at the edge of the screen.
+fn fourteenth(s: &mut Shots<Pools>) -> Result<(), String> {
+    use crate::app::hand::Step;
+    use glass_kit::prelude::HostCommand;
+    let minimized = |s: &mut Shots<Pools>| s.ctx().host_commands.iter().any(|c| matches!(c, HostCommand::Minimize));
+    // ----- the call -----
+    s.press_on("Maya")?;
+    s.rest();
+    s.press_on("Call Maya")?;
+    later(s, 4.0);
+    s.press_on("Minimize")?;
+    s.film_with("the window pours up into the call", 16, 2)?;
+    s.point(40.0, 500.0);
+    later(s, 3.4);
+    expect(!minimized(s) && s.app().side.up == Some(false), "only the call is left")?;
+    expect(s.find("Show the call").is_some() && s.find("Message Maya").is_none(), "nothing else is there")?;
+    s.save("only the notch at the top of the screen")?;
+    let at = s.find("Show the call").ok_or("no notch")?.center();
+    s.point(at.x, at.y);
+    later(s, 0.8);
+    s.save("the call comes out of it")?;
+    s.press_on("Make the call large")?;
+    s.film_with("the window comes back", 16, 2)?;
+    later(s, 1.0);
+    expect(!s.shell().side_there() && s.app().shown.open == [0], "the chat is still open")?;
+    s.save("the window is back")?;
+    s.press_on("Minimize")?;
+    later(s, 1.5);
+    // Its button in the taskbar.
+    s.ctx().put_down = true;
+    later(s, 1.5);
+    expect(!s.shell().side_there(), "the taskbar brings it back")?;
+    s.press_on("Minimize")?;
+    later(s, 1.0);
+    s.point(at.x, at.y);
+    later(s, 0.8);
+    s.press_on("Hang up")?;
+    later(s, 4.0);
+    expect(minimized(s) && !s.shell().side_there(), "without a call it is minimized")?;
+    s.ctx().host_commands.clear();
+    later(s, 1.0);
+    s.save("no call any more")?;
+    s.press_on("Minimize")?;
+    expect(minimized(s), "without a call it goes at once")?;
+    s.ctx().host_commands.clear();
+
+    // ----- files -----
+    let dir = std::env::temp_dir().join(format!("wa-glass hand {}", std::process::id()));
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let (pdf, photo) = (dir.join("Route map.pdf"), dir.join("Summit.png"));
+    std::fs::write(&pdf, glass_kit::shots::A_PDF).map_err(|e| e.to_string())?;
+    let mut p = glass_kit::image::RgbImage::new(400, 300);
+    p.enumerate_pixels_mut().for_each(|(x, y, c)| c.0 = [(90 + x / 4) as u8, (120 + y / 3) as u8, 190]);
+    p.save(&photo).map_err(|e| e.to_string())?;
+    let sent = |s: &mut Shots<Pools>, k: usize| s.app().chats[k].messages.len();
+    let drop = |s: &mut Shots<Pools>, at: Vec2, file: &std::path::Path| {
+        s.with(|a, ctx, shell| {
+            ctx.files_over = Some(at);
+            glass_kit::shell::GlassApp::dropped(a, ctx, shell, file);
+            ctx.files_over = None;
+            ctx.request_repaint();
+        });
+    };
+    s.press_on("Move to the side of the screen")?;
+    later(s, 1.2);
+    s.app().close(0);
+    later(s, 0.8);
+    let edge = s.find("Open WA Glass").ok_or("no drop")?.center();
+    s.ctx().files_over = Some(edge);
+    s.film_with("a file over the drop", 16, 3)?;
+    later(s, 0.6);
+    expect(s.app().hand.step == Step::Choose, "the people come out")?;
+    s.save("who to send to")?;
+    // It leaves again without being let go.
+    s.ctx().files_over = None;
+    later(s, 1.8);
+    expect(!s.app().hand.on(), "they go in again")?;
+    // Let go on somebody: that only chooses them.
+    let before = sent(s, 0);
+    s.ctx().files_over = Some(edge);
+    later(s, 1.2);
+    let maya = s.find("Send to Maya").ok_or("no Maya")?.center();
+    s.ctx().files_over = Some(maya);
+    later(s, 0.4);
+    s.save("the file over Maya")?;
+    drop(s, maya, &pdf);
+    s.film_with("the pool grows out of the edge", 16, 2)?;
+    later(s, 1.4);
+    expect(s.app().hand.step == Step::Pool && sent(s, 0) == before, "nothing is sent before Send is clicked")?;
+    expect(s.app().parcel.items[0].page.is_some(), "the first page is shown")?;
+    s.save("the pool with a file")?;
+    // Somebody else, or several.
+    s.press_on("Change who to send to: Maya")?;
+    later(s, 1.0);
+    expect(s.app().pick.ticked.len() == 1, "Maya is ticked")?;
+    s.save("changing who to send to")?;
+    s.press_on("Noor")?;
+    later(s, 0.6);
+    s.save("two are ticked")?;
+    s.press_on("Done")?;
+    later(s, 1.2);
+    s.text("For Saturday");
+    drop(s, edge, &photo);
+    later(s, 1.4);
+    expect(s.app().parcel.items.len() == 2 && s.app().hand.to.len() == 2, "two files for two people")?;
+    s.save("two files for two people")?;
+    // The one it was meant for at first can go, too.
+    s.press_on("Change who to send to: Maya")?;
+    later(s, 1.0);
+    s.press_on("Maya")?;
+    later(s, 0.5);
+    s.press_on("Close")?;
+    later(s, 1.2);
+    let noor = s.app().chats.iter().position(|c| c.name == "Noor").ok_or("no Noor")?;
+    expect(s.app().hand.to == [noor] && s.app().hand.step == Step::Pool, "only Noor is left")?;
+    s.press_on("Change who to send to: Noor")?;
+    later(s, 1.0);
+    s.press_on("Noor")?;
+    later(s, 0.5);
+    s.press_on("Close")?;
+    later(s, 1.2);
+    expect(s.app().hand.step == Step::Choose && s.app().parcel.items.len() == 2, "without anybody it asks again")?;
+    s.save("asked again")?;
+    s.press_on("Search all chats")?;
+    later(s, 1.0);
+    s.save("the list of everybody")?;
+    s.press_on("Maya")?;
+    later(s, 0.3);
+    s.press_on("Noor")?;
+    later(s, 0.5);
+    s.press_on("Done")?;
+    later(s, 1.0);
+    let before = (sent(s, 0), sent(s, noor));
+    s.press_on("Send to 2 chats")?;
+    s.film_with("it goes", 12, 2)?;
+    later(s, 0.5);
+    expect((sent(s, 0), sent(s, noor)) == (before.0 + 2, before.1 + 2), "both got both")?;
+    expect(s.app().chats[noor].messages.iter().any(|m| m.m.text == "For Saturday"), "with the words")?;
+    s.save("it is being sent")?;
+    later(s, 3.0);
+    s.save("the drop is back")?;
+    // Taken back.
+    drop(s, edge, &pdf);
+    later(s, 1.0);
+    s.press_on("Send to Maya")?;
+    later(s, 1.0);
+    let before = sent(s, 0);
+    s.press_on("Cancel")?;
+    later(s, 1.5);
+    expect(sent(s, 0) == before && !s.app().hand.on(), "Cancel sends nothing")?;
+    // At the left edge everything is the other way around.
+    s.app().side.right = false;
+    s.app().close(0);
+    later(s, 1.2);
+    let edge = s.find("Open WA Glass").ok_or("no drop")?.center();
+    drop(s, edge, &photo);
+    later(s, 1.2);
+    s.save("who to send to at the left")?;
+    s.press_on("Send to Maya")?;
+    later(s, 1.4);
+    s.save("the pool at the left")?;
+    let _ = std::fs::remove_dir_all(dir);
+    Ok(())
+}
+
 pub fn script(s: &mut Shots<Pools>) -> Result<(), String> {
     // Every part starts fresh, `shots.ps1` runs them all at the same time.
     match std::env::var("SHOTS_ONLY").as_deref() {
@@ -1703,6 +1878,7 @@ pub fn script(s: &mut Shots<Pools>) -> Result<(), String> {
         Ok("eleventh") => return eleventh(s),
         Ok("twelfth") => return twelfth(s),
         Ok("thirteenth") => return thirteenth(s),
+        Ok("fourteenth") => return fourteenth(s),
         _ => {}
     }
     // In a small window two chats fit, not three.
