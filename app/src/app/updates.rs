@@ -211,6 +211,21 @@ impl Pools {
             form::words(ui, "No status updates today.");
         }
         form::head(ui, "Channels");
+        self.channels_page(ui, shell);
+        if let Some(who) = hush {
+            self.hush(shell, &who);
+        }
+        if let Some((who, home)) = look {
+            // The one that was clicked, then everybody else of its kind.
+            let row = if who == me { vec![who.clone()] } else { new.iter().chain(&seen).chain(&quiet).map(|p| p.who.clone()).collect::<Vec<_>>() };
+            let at = row.iter().position(|w| *w == who).unwrap_or(0);
+            let c = vec2(home.min.x + 19.0, home.center().y);
+            self.look(ui.ctx, row[at..].to_vec(), Rect::from_center_size(c, Vec2::splat(44.0)));
+        }
+    }
+
+    /// The channels you follow.
+    pub(super) fn channels_page(&mut self, ui: &mut Ui, shell: &mut Shell) {
         let mut all: Vec<Channel> = self.sheets.channels.clone().unwrap_or_default();
         all.sort_by_key(|c| std::cmp::Reverse(self.chat_of(&c.id).map_or(0, |k| self.chats[k].row.last)));
         for c in all {
@@ -232,16 +247,14 @@ impl Pools {
         if form::row(ui, Id::new("follow"), Pic::Icon(Icon::Plus), "Follow a channel", "", End::Go).clicked {
             self.sheets.go = Some(Go::To(Page::Follow));
         }
-        if let Some(who) = hush {
-            self.hush(shell, &who);
-        }
-        if let Some((who, home)) = look {
-            // The one that was clicked, then everybody else of its kind.
-            let row = if who == me { vec![who.clone()] } else { new.iter().chain(&seen).chain(&quiet).map(|p| p.who.clone()).collect::<Vec<_>>() };
-            let at = row.iter().position(|w| *w == who).unwrap_or(0);
-            let c = vec2(home.min.x + 19.0, home.center().y);
-            self.look(ui.ctx, row[at..].to_vec(), Rect::from_center_size(c, Vec2::splat(44.0)));
-        }
+    }
+
+    /// This file is what you post next.
+    pub(super) fn post_file(&mut self, shell: &mut Shell, path: &Path) {
+        let here = Rect::from_center_size(shell.body.center(), Vec2::splat(60.0));
+        self.page_open(Page::Post, here);
+        let path = path.to_path_buf();
+        self.sheets.jobs.run(move || Chosen::Post(read(&path)));
     }
 
     /// Posts of this person are not wanted, or are again.

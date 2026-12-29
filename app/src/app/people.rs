@@ -370,6 +370,11 @@ impl super::Pools {
             call(2, "Sunday climbers", false, false, true, hour * 27, 640, Ended::Talked),
             call(3, "Noor", true, false, false, hour * 50, 0, Ended::Refused),
             call(4, "Sofia", false, false, false, hour * 75, 90, Ended::Elsewhere),
+            call(5, "Maya", false, true, false, hour * 76, 2_880, Ended::Talked),
+            call(6, "Tomás", true, false, false, hour * 98, 340, Ended::Talked),
+            call(7, "Ines", false, false, false, hour * 99, 0, Ended::Refused),
+            call(8, "Maya", false, true, false, hour * 123, 0, Ended::Missed),
+            call(9, "Dad", true, false, false, hour * 146, 1_510, Ended::Talked),
         ];
         let member = |who: &str, admin, label: &str| Member { who: who.into(), admin, owner: false, label: label.into() };
         self.sheets.groups.insert(

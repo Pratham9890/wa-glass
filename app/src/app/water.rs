@@ -10,6 +10,7 @@ use super::{Pools, flow, tap};
 use crate::model::{Login, is_chat};
 
 pub const DARK: Color = Color::rgb(0.05, 0.085, 0.10);
+
 /// The three people of a group drop: the middle of each in sizes of the drop.
 const THREE: [Vec2; 3] = [vec2(-0.27, -0.23), vec2(0.25, -0.19), vec2(-0.05, 0.25)];
 const THIRD: f32 = 0.26;
@@ -69,10 +70,23 @@ impl Pools {
                     }
                 }
             }
+            // Call and video call grow out of whom the mouse is at.
+            let bead = self.calls_at.get(&k).map_or(0.0, |b| b.0.value);
+            if bead > 0.01 && u < 0.01 {
+                let (at, size) = self.beads(k);
+                for c in at {
+                    add(circle(c, size * 0.5 * bead.min(1.1)), 0.66 * size);
+                }
+            }
             let card = b.card();
             let least = card.width().min(card.height());
             if u > 0.01 && least > 4.0 {
-                add(GlassShape::new(card, Corner::Radius(lerp(least * 0.5, b.r.now().clamp(2.0, least * 0.5), smoothstep(0.05, 0.5, u)))), 4.0 + 42.0 * u);
+                let corner = lerp(least * 0.5, b.r.now().clamp(2.0, least * 0.5), smoothstep(0.05, 0.5, u));
+                let far = (b.head() - card.min - vec2(flow::INSET, 0.0)).length();
+                let seat = (1.0 - smoothstep(3.0, 46.0, far)) * smoothstep(0.5, 0.95, u);
+                for (shape, melt) in super::panel::seated(b.head(), s.max(4.0), card, corner, 4.0 + 42.0 * u, seat) {
+                    add(shape, melt);
+                }
             }
         }
         // The bars go away while one chat fills the window.
@@ -80,7 +94,7 @@ impl Pools {
         if t > 0.05 {
             let [tabs, plus, _] = flow::bars(shell.sheet_at);
             // The plus makes room for the search field.
-            let free = (1.0 - 2.0 * self.find.wide.value).clamp(0.0, 1.0);
+            let free = (1.0 - 2.0 * self.find.wide.value).clamp(0.0, 1.0) * (1.0 - self.board.t.value).clamp(0.0, 1.0);
             for (r, tint, t) in [(tabs, DARK.alpha(0.3), t), (plus, MILK.alpha(0.88), t * free)] {
                 if t < 0.05 {
                     continue;
@@ -109,7 +123,7 @@ impl Pools {
         let s = self.size(k);
         let at = b.head();
         // In the row of a full chat, the others that are open have a ring.
-        let held = self.shown.open.contains(&k) && self.flow.wide[k] == 0.0;
+        let held = self.shown.open.contains(&k) && self.flow.wide[k] == 0.0 && !self.calls_on();
         let ring = ctx.animate_bool(Id::new(("ring", k)), held, Tuning::SMOOTH);
         let one = |ctx: &mut Context, f: &Face, at: Vec2, size: f32| {
             let r = Rect::from_center_size(at, Vec2::splat(size));
@@ -131,6 +145,8 @@ impl Pools {
         };
         if chat.group() {
             for (f, o) in chat.faces.iter().zip(THREE) {
+                // In the one drop of an open chat they stay clear of its edge.
+                let s = s * lerp(1.0, 0.79, smoothstep(0.1, 0.6, b.opened()));
                 one(ctx, f, at + o * s, s * 0.43);
             }
         } else {
@@ -153,6 +169,16 @@ impl Pools {
             // Whatever is behind the window, the name can be read.
             p.shadow(r.expand2(vec2(3.0, -2.0)), Corner::Capsule, 7.0, Color::black(0.42 * name));
             p.text(r.min, &l, Color::white(name));
+        }
+        // On the page with the calls: what the last one with them was.
+        let bead = self.calls_at.get(&k).map_or(0.0, |b| b.0.value.clamp(0.0, 1.0));
+        if bead > 0.02 && let Some((says, missed)) = self.last_call(k) {
+            let l = ctx.text.layout(&says, &TextStyle::new(12.5));
+            let y = at.y + b.size() * 0.5 + if chat.group() { 19.0 } else { 25.0 };
+            let r = Rect::from_min_size(vec2(at.x - l.size.x * 0.5, y), l.size);
+            let mut p = ctx.painter(layer, Rect::EVERYTHING);
+            p.shadow(r.expand2(vec2(3.0, -2.0)), Corner::Capsule, 7.0, Color::black(0.5 * bead * name));
+            p.text(r.min, &l, if missed { super::calls::RED } else { Color::white(0.86) }.fade(bead * name));
         }
         // It is muted: a crossed out bell at the lower right.
         let quiet = ctx.animate_bool(Id::new(("quiet", k)), chat.row.muted > super::talk::now() && b.size() > 34.0, Tuning::SMOOTH) * (1.0 - b.opened());
@@ -190,26 +216,36 @@ impl Pools {
         }
         let [tabs, plus, _] = flow::bars(shell.sheet_at);
         let field = flow::search_field(shell.sheet_at, self.find.wide.value.max(0.0));
-        self.find_bar(ctx, shell, layer, field, t.min(1.0));
+        // The page with the status has other buttons there.
+        let free = (1.0 - self.board.t.value).clamp(0.0, 1.0);
+        if free > 0.05 {
+            self.find_bar(ctx, shell, layer, field, t.min(1.0) * free);
+        }
         let mut ui = Ui::new(ctx, layer, Id::new("bar buttons"), shell.sheet_at);
         ui.opacity = ((t - 0.5) * 2.0).clamp(0.0, 1.0);
         ui.enabled = on;
         let clear = Color::TRANSPARENT;
         let y = tabs.center().y;
         let items = [(Icon::Chat, "Chats"), (Icon::Ring, "Updates"), (Icon::Phone, "Calls")];
+        let calls = self.calls_on();
         for (n, (icon, name)) in items.into_iter().enumerate() {
             let at = vec2(tabs.min.x + 75.0 + 46.0 * n as f32, y);
             let here = match n {
-                1 => self.sheets.left.shows(&Page::Updates),
+                1 => self.board.on || self.sheets.left.shows(&Page::Updates),
                 2 => self.sheets.left.shows(&Page::Calls),
-                _ => !self.sheets.left.shows(&Page::Updates) && !self.sheets.left.shows(&Page::Calls),
+                _ => !self.board.on && !self.sheets.left.shows(&Page::Updates) && !self.sheets.left.shows(&Page::Calls),
             };
             let plate = Color::white(0.2 * ui.ctx.animate_bool(Id::new(("here", n)), here, Tuning::SNAP));
             if tap(&mut ui, Id::new(name), at, 38.0, icon, name, plate, Color::WHITE) && on {
                 match n {
                     0 => {
                         self.sheets.left.close();
-                        self.reset();
+                        self.sheets.right.close();
+                        if self.board.on {
+                            self.board_close();
+                        } else {
+                            self.reset();
+                        }
                     }
                     1 => self.page_toggle(Page::Updates, Rect::from_center_size(at, Vec2::splat(38.0))),
                     _ => self.page_toggle(Page::Calls, Rect::from_center_size(at, Vec2::splat(38.0))),
@@ -221,8 +257,12 @@ impl Pools {
         if new > 0.02 {
             ui.painter().fill(Rect::from_center_size(vec2(tabs.min.x + 75.0 + 46.0 + 12.0, y - 12.0), Vec2::splat(8.0 * new)), Corner::Capsule, MILK);
         }
-        if !self.find.on && self.find.wide.value < 0.2 && tap(&mut ui, Id::new("new chat"), plus.center(), 44.0, Icon::Plus, "New chat", clear, INK) && on {
-            self.pick_open(plus, Vec::new());
+        if !self.find.on && !self.board.on && self.find.wide.value < 0.2 && tap(&mut ui, Id::new("new chat"), plus.center(), 44.0, Icon::Plus, if calls { "Call someone" } else { "New chat" }, clear, INK) && on {
+            if calls {
+                self.sheets.go = Some(super::sheets::Go::To(Page::Dial));
+            } else {
+                self.pick_open(plus, Vec::new());
+            }
             ctx.request_repaint();
         }
     }
@@ -238,7 +278,7 @@ impl Pools {
             Login::Online if empty && self.office.going.is_none() => Some("No chats yet. Press the plus to start one.".into()),
             _ => None,
         };
-        let text = text.filter(|_| !self.login.panel.on && !self.pond.on && self.shown.full.is_none() && !shell.side_there());
+        let text = text.filter(|_| !self.login.panel.on && !self.pond.on && !self.board.on && self.shown.full.is_none() && !shell.side_there());
         let Some((text, seen)) = super::trade::said(ctx, Id::new("quiet words"), text) else { return };
         let l = ctx.text.layout(&text, &TextStyle::new(if empty { 15.0 } else { 12.5 }).weight(Weight::Medium));
         let b = shell.body;

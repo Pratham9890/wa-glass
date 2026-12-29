@@ -48,6 +48,7 @@ fn plain(s: &str) -> String {
 
 impl Pools {
     pub fn find_open(&mut self) {
+        self.board_close();
         self.find.on = true;
         self.find.focus = true;
         self.dirty = true;
@@ -102,7 +103,7 @@ impl Pools {
 
     /// The kinds of chats, on a sheet of glass beside the field.
     fn filters(&mut self, ctx: &mut Context, shell: &mut Shell, layer: usize, field: Rect, t: f32) {
-        let on = self.find.on && (self.find.text.is_empty() || self.find.filter.is_some());
+        let on = self.find.on && !self.calls_on() && (self.find.text.is_empty() || self.find.filter.is_some());
         let come = ctx.animate_bool(Id::new("filters"), on, if on { Tuning::new(0.40, 0.86) } else { Tuning::new(0.22, 1.0) });
         if come < 0.02 || t < 0.5 {
             return;
@@ -206,13 +207,13 @@ impl Pools {
             n.label("Find a chat or a message");
         }
         if self.find.text.is_empty() {
-            let l = ui.layout_text("Find chats and words", &TextStyle::new(ui.ctx.theme.body_size));
+            let l = ui.layout_text(if self.calls_on() { "Find someone to call" } else { "Find chats and words" }, &TextStyle::new(ui.ctx.theme.body_size));
             ui.painter().text(vec2(left + 1.0, y - l.size.y * 0.5), &l, Color::white(0.74));
         }
         if self.find.text != before {
             self.dirty = true;
             let text = self.find.text.trim().to_string();
-            if text.chars().count() > 1 {
+            if text.chars().count() > 1 && !self.calls_on() {
                 self.list_open(super::list::What::Text(text), r);
             } else {
                 self.list.close();
@@ -223,7 +224,7 @@ impl Pools {
             ui.ctx.set_focus(Some(e.id));
             ui.ctx.request_repaint();
         }
-        if self.find.text.is_empty() && tap(&mut ui, id.with("starred"), vec2(r.max.x - 62.0, y), 38.0, Icon::Star, "Starred messages", clear, Color::WHITE) {
+        if self.find.text.is_empty() && !self.calls_on() && tap(&mut ui, id.with("starred"), vec2(r.max.x - 62.0, y), 38.0, Icon::Star, "Starred messages", clear, Color::WHITE) {
             self.list_open(super::list::What::Starred, r);
             ui.ctx.request_repaint();
         }

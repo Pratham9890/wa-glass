@@ -17,6 +17,8 @@ pub enum At {
     Middle,
     /// With its lower end here, as far as there is room.
     Above(Vec2),
+    /// Exactly here, with a drop in its corner.
+    Pool(Rect),
 }
 
 #[derive(Default)]
@@ -30,6 +32,9 @@ pub struct Form {
     /// how far beside its place it is. Both 0 at rest.
     pub away: f32,
     pub shift: f32,
+    /// Buttons that stay below the list, and which one was clicked.
+    pub feet: &'static [(Icon, &'static str)],
+    pub foot: Option<usize>,
 }
 
 const BODY: &str = "form";
@@ -57,15 +62,19 @@ impl Form {
             At::Left => vec2(room.min.x, room.max.y - low - h),
             At::Middle => room.center() - size * 0.5,
             At::Above(p) => vec2(p.x - w * 0.5, p.y - h),
+            At::Pool(r) => r.min,
         };
         let min = vec2(min.x.clamp(room.min.x, room.max.x - w), min.y.clamp(room.min.y, room.max.y - h));
-        let Form { panel, tall, back, away, shift } = self;
+        let target = if let At::Pool(r) = at { r } else { Rect::from_min_size(min, size) };
+        let beside = if self.panel.head.is_some() { 78.0 } else { 0.0 };
+        let Form { panel, tall, back, away, shift, feet, foot } = self;
+        *foot = None;
         let (seen, shift) = (1.0 - *away, *shift);
         let (mut close, mut went) = (false, false);
-        panel.show(ctx, shell, name, Rect::from_min_size(min, size), stays, |ui, shell| {
+        panel.show(ctx, shell, name, target, stays, |ui, shell| {
             let area = ui.max_rect;
             if !title.is_empty() {
-                let from = if *back { 36.0 } else { 0.0 };
+                let from = beside + if *back { 36.0 } else { 0.0 };
                 let all = ui.opacity;
                 ui.opacity *= seen;
                 let l = fit(ui, title, &TextStyle::new(20.0).weight(Weight::Semibold), area.width() - 44.0 - from);
@@ -74,14 +83,27 @@ impl Form {
                 }
                 ui.painter().text(area.min + vec2(from + shift, 1.0), &l, Color::WHITE);
                 if *back {
-                    went = tap(ui, Id::new((name, "back")), vec2(area.min.x + 12.0, area.min.y + 14.0), 32.0, Icon::ChevronLeft, "Back", Color::TRANSPARENT, Color::white(0.85));
+                    went = tap(ui, Id::new((name, "back")), vec2(area.min.x + beside + 12.0, area.min.y + 14.0), 32.0, Icon::ChevronLeft, "Back", Color::TRANSPARENT, Color::white(0.85));
                 }
                 ui.opacity = all;
                 close = tap(ui, Id::new((name, "close")), vec2(area.max.x - 14.0, area.min.y + 14.0), 32.0, Icon::Close, "Close", Color::TRANSPARENT, Color::white(0.85));
                 ui.space(head);
             }
             let area_of = area;
-            let body = (area.max.y - area.min.y - head).max(10.0);
+            let low = if feet.is_empty() { 0.0 } else { 50.0 };
+            let body = (area.max.y - area.min.y - head - low).max(10.0);
+            let mut x = area.min.x;
+            for (n, (icon, name)) in feet.iter().enumerate() {
+                let r = Rect::from_min_size(vec2(x, area.max.y - 40.0), vec2(pill_width(ui, name), 40.0));
+                x = r.max.x + 8.0;
+                let all = ui.opacity;
+                ui.opacity *= seen;
+                let (plate, ink) = if n == 0 { (MILK, INK) } else { (Color::white(0.14), Color::WHITE) };
+                if pill(ui, Id::new(("foot", *name)), r, *icon, name, plate, ink) {
+                    *foot = Some(n);
+                }
+                ui.opacity = all;
+            }
             // Rings around fields and rows need a little room at the sides.
             ui.spacing = 0.0;
             let fits = *tall <= body + 1.0;
@@ -168,6 +190,36 @@ pub fn middle(ui: &mut Ui, text: &str) {
     let l = ui.layout_text(text, &TextStyle::new(13.0).wrap(w).align(TextAlign::Center));
     let r = ui.allocate(vec2(w, l.size.y));
     ui.painter().text(vec2(r.center().x - l.size.x * 0.5, r.min.y), &l, Color::white(0.78));
+}
+
+/// How wide a [`pill`] with this name is.
+pub fn pill_width(ui: &mut Ui, name: &str) -> f32 {
+    ui.layout_text(name, &TextStyle::new(14.0).weight(Weight::Semibold)).size.x + 54.0
+}
+
+/// A long button with an icon and its name, on glass.
+pub fn pill(ui: &mut Ui, id: Id, r: Rect, icon: Icon, name: &str, plate: Color, ink: Color) -> bool {
+    let p = ui.interact(id, r, Sense::Click);
+    ui.ctx.focusable(id);
+    if let Some(n) = ui.access(id, Role::Button, r) {
+        n.label(name);
+    }
+    if p.hovered {
+        ui.ctx.cursor = Cursor::Pointer;
+    }
+    let over = ui.ctx.animate_bool(id.with("over"), p.hovered || ui.ctx.shows_focus(id), Tuning::SNAP);
+    let down = ui.ctx.animate_bool(id.with("down"), p.held, Tuning::PRESS);
+    let l = ui.layout_text(name, &TextStyle::new(14.0).weight(Weight::Semibold));
+    let s = r.scale_from_center(1.0 - 0.03 * down, 1.0 - 0.03 * down);
+    let mut q = ui.painter();
+    if plate.a > 0.0 {
+        q.fill(s, Corner::Capsule, plate);
+    }
+    q.fill(s, Corner::Capsule, Color::white(0.12 * over));
+    let from = r.center().x - (l.size.x + 24.0) * 0.5;
+    q.icon(vec2(from + 8.0, r.center().y), 18.0, icon, ink);
+    q.text(vec2(from + 24.0, r.center().y - l.size.y * 0.5), &l, ink);
+    p.clicked
 }
 
 /// Something small beside the end of the last row that can be clicked.

@@ -496,7 +496,7 @@ impl Pools {
         let area = ctx.screen;
         let size = vec2(CHAT.x.min(area.width() - 24.0), CHAT.y.min(area.height() - 24.0));
         // From its drop to its middle.
-        let mid = p + d.off + size * 0.5 - vec2(62.0, flow::RISE);
+        let mid = p + d.off + size * 0.5 - vec2(flow::INSET, flow::RISE);
         if !done {
             if open && d.moved {
                 self.side.spots.insert(k, mid);

@@ -155,6 +155,7 @@ impl Pools {
         self.sheets.left.close();
         self.sheets.right.close();
         self.pond_close();
+        self.board_close();
         self.look.panel.close();
         self.pick.panel.close();
         self.list.close();

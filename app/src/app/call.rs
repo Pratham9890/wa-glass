@@ -1125,12 +1125,7 @@ impl Pools {
         form::head(ui, "Call link");
         for (video, name, about) in [(false, "Create a call link", "Anyone with the link can join"), (true, "Create a video call link", "")] {
             if form::row(ui, Id::new(("address", video)), form::Pic::Icon(if video { Icon::Video } else { Icon::Link }), name, about, form::End::No).clicked {
-                self.line.wants = Some(video);
-                if self.made_up {
-                    self.call_address(ui.ctx, shell, Ok(format!("https://call.whatsapp.com/{}/MadeUpMadeUpMadeUp", if video { "video" } else { "voice" })));
-                } else {
-                    self.ask(Ask::CallAddress { video });
-                }
+                self.call_link(ui.ctx, shell, video);
             }
         }
         let mut no = false;
@@ -1144,6 +1139,15 @@ impl Pools {
                 }
                 None => self.sheets.wrong = "That isn't a call link".into(),
             }
+        }
+    }
+
+    pub(super) fn call_link(&mut self, ctx: &mut Context, shell: &mut Shell, video: bool) {
+        self.line.wants = Some(video);
+        if self.made_up {
+            self.call_address(ctx, shell, Ok(format!("https://call.whatsapp.com/{}/MadeUpMadeUpMadeUp", if video { "video" } else { "voice" })));
+        } else {
+            self.ask(Ask::CallAddress { video });
         }
     }
 

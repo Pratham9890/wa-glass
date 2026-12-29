@@ -12,6 +12,7 @@ use glass_kit::prelude::*;
 mod about;
 pub mod accounts;
 pub mod call;
+mod board;
 mod calls;
 mod change;
 mod chat;
@@ -73,7 +74,7 @@ pub struct Pools {
     /// Pictures of people.
     images: HashMap<PersonId, ImageId>,
     /// Pictures in made-up messages, by the id of the message.
-    pictures: HashMap<String, ImageId>,
+    pub pictures: HashMap<String, ImageId>,
     pub made_up: bool,
     pub office: world::Office,
     pub login: login::LoginPage,
@@ -110,7 +111,7 @@ pub struct Pools {
     word: Vec<(Status, Spring)>,
 
     pub shown: Shown,
-    flow: Flow,
+    pub flow: Flow,
     group: Vec<bool>,
     /// How wide the text of a chat was, also while it closes.
     kept: Vec<f32>,
@@ -222,6 +223,12 @@ pub struct Pools {
     /// Pictures of an account that is not shown any more.
     trash: Vec<ImageId>,
     pub line: call::OnCall,
+    /// The buttons at whom the mouse is at on the page with the calls: how far
+    /// they are out, and whether they are at the left.
+    calls_at: HashMap<usize, (Spring, bool)>,
+    calls_now: Option<usize>,
+    /// The page with what people posted.
+    pub board: board::Board,
     pub walls: theme::Walls,
 
     /// The made-up people write by themselves and answer.
@@ -431,6 +438,9 @@ impl GlassApp for Pools {
             blocked: HashSet::new(),
             trash: Vec::new(),
             line: call::OnCall::new(ctx, if shell.settings.get("call notch").is_some_and(|s| s == "click") { call::Notch::Click } else { call::Notch::Point }),
+            calls_at: HashMap::new(),
+            calls_now: None,
+            board: Default::default(),
             walls: theme::Walls::new(ctx),
             alive: made_up && !shell.testing && !play,
             plans: Vec::new(),
@@ -521,6 +531,7 @@ impl GlassApp for Pools {
             if self.pond.on { self.pond_close() } else { self.pond_open(None) }
             ctx.request_repaint();
         }
+        self.board(ctx, shell);
         shell.note_high = self.pond.on;
         self.pond(ctx, shell);
         self.quiet_words(ctx, shell, layer);
@@ -553,7 +564,9 @@ impl GlassApp for Pools {
         if self.lock.on {
             return shell.say("Unlock WA Glass first");
         }
-        if !self.hand_drop(ctx, shell, path) {
+        if self.board.on {
+            self.post_file(shell, path);
+        } else if !self.hand_drop(ctx, shell, path) {
             self.pack(ctx, shell, path);
         }
     }
@@ -572,6 +585,9 @@ impl GlassApp for Pools {
 impl Pools {
     /// Other chats: everything that belonged to the old ones goes.
     fn set_world(&mut self, chats: Vec<Chat>, people: HashMap<PersonId, Person>, pictures: HashMap<String, ImageId>) {
+        self.calls_at.clear();
+        self.calls_now = None;
+        self.board = Default::default();
         self.group = chats.iter().map(Chat::group).collect();
         let (drain, aside, left) = (self.flow.drain, self.flow.aside, self.flow.left);
         self.flow = Flow::new(chats.len());
@@ -681,6 +697,10 @@ impl Pools {
 
     pub fn open(&mut self, ctx: &mut Context, shell: &mut Shell, k: usize) {
         self.pond_close();
+        self.board_close();
+        if self.calls_on() {
+            self.sheets.left.close();
+        }
         if self.shown.focus == Some(k) && self.flow.wide[k] > 0.0 {
             return;
         }
@@ -787,6 +807,7 @@ impl Pools {
     /// Somebody is picked for a new chat, or to forward a message to.
     fn pick_open(&mut self, home: Rect, pass: Vec<Message>) {
         self.pond_close();
+        self.board_close();
         self.pick.several = !pass.is_empty();
         self.pick.ticks.clear();
         // Another list: the files wait without one.
@@ -805,8 +826,10 @@ impl Pools {
     fn panels(&mut self, ctx: &mut Context, shell: &mut Shell) {
         // The people move aside for it.
         let aside = if self.pick.panel.on || self.list.on() || self.sheets.right.on() { 416.0 } else { 0.0 };
+        let calls = self.calls_on();
+        let aside = if calls { shell.body.max.x - Self::calls_pool(shell.body).min.x + 14.0 } else { aside };
         let left = if self.sheets.left.on() && aside == 0.0 { 392.0 } else { 0.0 };
-        let apart = self.pond.on;
+        let apart = self.pond.on || self.board.on;
         if (self.flow.aside, self.flow.left, self.flow.apart) != (aside, left, apart) {
             (self.flow.aside, self.flow.left, self.flow.apart) = (aside, left, apart);
             self.dirty = true;
@@ -940,6 +963,11 @@ impl Pools {
             if ctx.input.key(Key::Char('n')) && self.shown.full.is_none() && (!shell.side() || self.side.open) {
                 let home = if shell.side() { Rect::from_center_size(shell.sheet_at.min + vec2(91.0, 34.0), Vec2::splat(40.0)) } else { flow::bars(shell.sheet_at)[1] };
                 self.pick_open(home, Vec::new());
+            } else if ctx.input.key(Key::Char('w')) && self.board.on {
+                self.board_back();
+            } else if ctx.input.key(Key::Char('w')) && self.calls_on() {
+                self.sheets.left.close();
+                self.dirty = true;
             } else if ctx.input.key(Key::Char('w')) && let Some(k) = self.shown.focus {
                 self.close(k);
             } else if ctx.input.key(Key::Char('d')) && !shell.side_there() {
@@ -978,6 +1006,13 @@ impl Pools {
             self.big = false;
         } else if self.photo.is_some() {
             self.unphoto();
+        } else if self.board.on {
+            self.board_back();
+            ctx.request_repaint();
+        } else if self.calls_on() {
+            self.sheets.left.close();
+            self.dirty = true;
+            ctx.request_repaint();
         } else if let Some(k) = self.shown.full {
             self.full(ctx, shell, k);
         }
@@ -1022,7 +1057,12 @@ impl Pools {
             if !shell.side() {
                 self.shown.trim(room_for(shell.body));
             }
-            self.flow.arrange(&self.shown, shell.body, &self.group, resized || ctx.theme.reduce_motion);
+            // Beside the calls everybody is a drop. The open chats come back after.
+            let nobody = flow::Shown::default();
+            let shown = if self.calls_on() { &nobody } else { &self.shown };
+            self.flow.calls = self.calls_on();
+            self.flow.arrange(shown, shell.body, &self.group, resized || ctx.theme.reduce_motion);
+            self.calls_room(shell.body);
             for b in &mut self.flow.blobs {
                 b.drift = drift;
             }
@@ -1138,6 +1178,7 @@ impl Pools {
     }
 
     fn drops(&mut self, ctx: &mut Context, shell: &mut Shell, layer: usize) {
+        let mut at = None;
         for k in 0..self.chats.len() {
             let b = self.flow.blobs[k];
             let size = b.size();
@@ -1169,6 +1210,9 @@ impl Pools {
                 ctx.painter(layer, Rect::EVERYTHING).stroke(rect.expand(4.0), Corner::Capsule, 2.5, Color::WHITE);
             }
             let over = r.hovered && self.drag.is_none() && self.flow.wide[k] == 0.0;
+            if over || ctx.shows_focus(id) {
+                at = Some(k);
+            }
             // It gives way below the finger and comes back.
             let goal = if r.held && self.drag.as_ref().is_none_or(|d| !d.moved) { -0.8 } else { over as u8 as f32 };
             self.near[k] = ctx.animate(id.with("near"), goal, Tuning::new(0.30, 0.66));
@@ -1177,6 +1221,7 @@ impl Pools {
             }
             self.handle(ctx, shell, r, k);
         }
+        self.call_from_drop(ctx, shell, layer, at);
     }
 }
 

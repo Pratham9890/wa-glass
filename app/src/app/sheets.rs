@@ -16,6 +16,8 @@ use crate::model::*;
 pub enum Page {
     // At the left.
     Updates,
+    /// The channels you follow.
+    Channels,
     /// A new status post.
     Post,
     /// Follows a channel.
@@ -79,6 +81,10 @@ impl Stack {
     /// The page that is open.
     pub fn page(&self) -> Option<&Page> {
         self.pages.last().filter(|_| self.on())
+    }
+    /// The page it was opened with.
+    pub fn first(&self) -> Option<&Page> {
+        self.pages.first()
     }
     pub fn shows(&self, page: &Page) -> bool {
         self.on() && self.pages.contains(page)
@@ -182,15 +188,25 @@ impl Sheets {
 }
 
 fn at_left(p: &Page) -> bool {
-    matches!(p, Page::Updates | Page::Post | Page::Follow | Page::Calls | Page::Dial | Page::Locked)
+    matches!(p, Page::Updates | Page::Post | Page::Channels | Page::Follow | Page::Calls | Page::Dial | Page::Locked)
 }
 
 impl Pools {
     /// Opens a page on its sheet, which grows out of `home`.
     pub fn page_open(&mut self, page: Page, home: Rect) {
+        if page == Page::Updates && self.flow.side.is_none() {
+            return self.board_open(home);
+        }
         self.pond_close();
+        // These belong to the page with the status and lie over it.
+        if !matches!(page, Page::Post | Page::Channels | Page::Follow | Page::Channel(_)) {
+            self.board_close();
+        }
         let left = at_left(&page);
         self.page_ready(&page);
+        if page == Page::Calls {
+            self.shown.full = None;
+        }
         // Whoever opens the locked ones is asked every time.
         self.lock.forget();
         let (s, other) = if left { (&mut self.sheets.left, &mut self.sheets.right) } else { (&mut self.sheets.right, &mut self.sheets.left) };
@@ -207,6 +223,11 @@ impl Pools {
 
     /// The same button again closes it.
     pub(super) fn page_toggle(&mut self, page: Page, home: Rect) {
+        if page == Page::Updates && self.board.on {
+            self.sheets.left.close();
+            self.sheets.right.close();
+            return self.board_close();
+        }
         let s = if at_left(&page) { &mut self.sheets.left } else { &mut self.sheets.right };
         if s.on() && s.pages.first() == Some(&page) {
             s.close();
@@ -238,6 +259,7 @@ impl Pools {
                 let ask = Ask::Readers { chat: chat.clone(), id: id.clone() };
                 self.ask(ask);
             }
+            Page::Channels => self.ask(Ask::Channels),
             Page::Follow => s.found = None,
             Page::Calls => self.look_up_calls(),
             Page::Person(who) | Page::Member(_, who) => self.ask(Ask::About(who.clone())),
@@ -269,6 +291,7 @@ impl Pools {
         match page {
             Page::Updates => "Updates",
             Page::Post => "Your status",
+            Page::Channels => "Channels",
             Page::Follow => "Follow a channel",
             Page::Calls => "Calls",
             Page::Dial => "New call",
@@ -339,7 +362,11 @@ impl Pools {
             let was = s.on();
             // A post lies over it and closes first.
             let under = self.look.panel.on;
-            s.form.panel.free = under;
+            // The calls are a pool beside the people, who can still be used.
+            let pool = !shell.side() && s.pages.first() == Some(&Page::Calls);
+            s.form.panel.free = under || pool;
+            s.form.panel.head = pool.then_some(Icon::Phone);
+            s.form.feet = if pool && page == Page::Calls { &[(Icon::Phone, "New call"), (Icon::Link, "Create a call link")] } else { &[] };
             // From one page to the next with one click.
             s.form.panel.through = if shell.side() {
                 None
@@ -360,7 +387,13 @@ impl Pools {
             s.form.shift = s.form.away * s.way * if goes { -16.0 } else { 30.0 };
             // Long texts and codes need more room than lists.
             let wide = if matches!(page, Page::Code(_) | Page::Edit(_) | Page::Post) { 390.0 } else { 370.0 };
-            let at = if left { At::Left } else { At::Right };
+            let at = if pool {
+                At::Pool(Self::calls_pool(shell.body))
+            } else if left && !self.board.on {
+                At::Left
+            } else {
+                At::Right
+            };
             let name = format!("page {page:?}");
             let back = s.form.show(ctx, shell, &name, title, wide, at, false, |ui, shell| {
                 ui.enabled &= !goes;
@@ -371,6 +404,11 @@ impl Pools {
             });
             if back {
                 self.sheets.go = Some(Go::Back);
+            }
+            match s.form.foot.take() {
+                Some(0) => self.sheets.go = Some(Go::To(Page::Dial)),
+                Some(_) => self.call_link(ctx, shell, false),
+                None => {}
             }
             match self.sheets.go.take() {
                 Some(Go::To(p)) if s.next.is_none() => (s.next, s.way) = (Some(Go::To(p)), 1.0),
@@ -410,6 +448,7 @@ impl Pools {
         match page {
             Page::Updates => self.updates_page(ui, shell),
             Page::Post => self.post_page(ui, shell),
+            Page::Channels => self.channels_page(ui, shell),
             Page::Follow => self.follow_page(ui, shell),
             Page::Calls => self.calls_page(ui, shell),
             Page::Dial => self.dial_page(ui, shell),
