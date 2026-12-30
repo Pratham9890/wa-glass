@@ -540,7 +540,10 @@ impl Pools {
                 let joined = self.side.joined.contains(&pair);
                 let target = magnet(raw, anchor, size.x, joined).filter(|_| edge.is_none());
                 if let Some(target) = target {
-                    if !joined { self.side.joined.push(pair); }
+                    if !joined {
+                        self.side.joined.push(pair);
+                        self.teller.sounds.play(super::sounds::Cue::Snap);
+                    }
                     let distance = (raw - target).length();
                     if distance < best {
                         mid = target;
@@ -548,6 +551,7 @@ impl Pools {
                     }
                 } else if joined {
                     self.side.joined.retain(|&j| j != pair);
+                    self.teller.sounds.play(super::sounds::Cue::Unsnap);
                 }
             }
         }

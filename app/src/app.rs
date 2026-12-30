@@ -48,6 +48,7 @@ pub mod sheets;
 mod side;
 pub mod talk;
 mod tell;
+mod sounds;
 mod theme;
 mod trade;
 mod updates;
@@ -717,6 +718,9 @@ impl Pools {
             self.counted[k].0 = UNKNOWN;
         }
         let most = if shell.side() { side::room_for(ctx.screen) } else { room_for(shell.body) };
+        if !self.shown.open.contains(&k) {
+            self.teller.sounds.play(sounds::Cue::Open);
+        }
         self.shown.open(k, most);
         self.visit(k);
         self.dirty = true;
@@ -726,6 +730,9 @@ impl Pools {
         if self.photo.is_some_and(|p| p.0 == k) {
             self.photo = None;
             self.big = false;
+        }
+        if self.shown.open.contains(&k) {
+            self.teller.sounds.play(sounds::Cue::Close);
         }
         self.shown.close(k);
         self.scroll[k].0 = 0.0;

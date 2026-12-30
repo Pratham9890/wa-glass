@@ -39,6 +39,7 @@ type Done = (String, PersonId, tray::Heard);
 
 pub struct Teller {
     pub rules: Rules,
+    pub sounds: super::sounds::Sounds,
     /// Closing the window only hides it.
     pub stay: bool,
     jobs: Jobs<Done>,
@@ -61,6 +62,7 @@ impl Teller {
         let rules = Rules { messages: read("messages"), groups: read("groups"), preview: read("preview"), sound: read("sound"), reactions: read("reactions"), status: shell.settings.read("tell status").unwrap_or(false), calls: read("calls") };
         Self {
             rules,
+            sounds: super::sounds::Sounds::new(shell, rules.sound),
             stay: read("stay"),
             jobs: Jobs::new(ctx),
             told: Recent::default(),
@@ -276,7 +278,8 @@ impl Pools {
         // What is known of a chat of another account is only on the disk.
         let store = if here { None } else { a.store.clone() };
         let image = if heard.group || hidden { None } else { self.people.get(&m.chat).filter(|_| here).and_then(|p| p.face.clone()) };
-        let note = tray::Note { title, text, group: format!("{} {}", a.info.key, m.chat), image, reply: (!hidden && !is_channel(&m.chat)).then(|| "Reply".into()), silent: !self.teller.rules.sound };
+        let note = tray::Note { title, text, group: format!("{} {}", a.info.key, m.chat), image, reply: (!hidden && !is_channel(&m.chat)).then(|| "Reply".into()), silent: true };
+        let sounds = self.teller.sounds.clone();
         let (tell, key, chat) = (self.teller.jobs.tell(), a.info.key.clone(), m.chat.clone());
         std::thread::spawn(move || {
             let mut note = note;
@@ -288,9 +291,12 @@ impl Pools {
                     (note.title, note.text, note.image, note.reply) = ("WA Glass".into(), "New message".into(), None, None);
                 }
             }
-            let _ = tray::notify(&note, move |what| {
+            let shown = tray::notify(&note, move |what| {
                 tell.send((key.clone(), chat.clone(), what));
             });
+            if shown.is_ok() && tray::alerts_allowed() {
+                sounds.play(super::sounds::Cue::Receive);
+            }
         });
     }
 

@@ -332,6 +332,12 @@ impl Pools {
 
     pub(super) fn ask(&self, what: Ask) {
         if let Some(l) = self.office.acc().and_then(|a| a.link.as_ref()) {
+            use super::sounds::Cue;
+            match &what {
+                Ask::Send { .. } | Ask::SendFile { .. } | Ask::Forward { .. } => self.teller.sounds.play(Cue::Send),
+                Ask::React { emoji, .. } if !emoji.is_empty() => self.teller.sounds.play(Cue::Reaction),
+                _ => {}
+            }
             l.ask(what);
         }
     }
@@ -1012,6 +1018,7 @@ impl Pools {
         let message = Message { id: link::new_id(), chat: chat.into(), sender: a.me.clone(), own: true, time: super::talk::now(), text: text.into(), ..Default::default() };
         link.ask(Ask::Read(chat.into()));
         link.ask(Ask::Send { message: message.clone(), answers: None });
+        self.teller.sounds.play(super::sounds::Cue::Send);
         self.office.hold(key.into(), News::Message(message));
         self.office.hold(key.into(), News::Read { chat: chat.into() });
     }
