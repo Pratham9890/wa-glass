@@ -39,6 +39,7 @@ fn floats(r: &Rules, n: usize) -> bool {
 }
 
 pub struct Tell {
+    pub(super) effects: bool,
     beads: [Bead; 6],
     wave: [f32; POINTS],
     speed: [f32; POINTS],
@@ -55,13 +56,14 @@ impl Default for Tell {
             (b.y, b.r) = (Glide::new(LINE - 90.0, 0.7, 0.62), Glide::new(0.0, 0.4, 0.62));
             b
         });
-        Self { beads, wave: [0.0; POINTS], speed: [0.0; POINTS], falls: [0.0; 6], starts: None }
+        Self { effects: false, beads, wave: [0.0; POINTS], speed: [0.0; POINTS], falls: [0.0; 6], starts: None }
     }
 }
 
 impl Tell {
     /// They fall into the water from above.
     pub fn come(&mut self, rules: &Rules) {
+        self.effects = false;
         for (n, b) in self.beads.iter_mut().enumerate() {
             b.put(vec2(home(n), LINE - 90.0));
             b.r.set(0.0);
@@ -123,6 +125,9 @@ impl Pools {
             return "Turn on Messages first".into();
         }
         *rule(rules, n) = on;
+        if key == "sound" {
+            self.teller.sounds.master(shell, on);
+        }
         shell.settings.set(&format!("tell {key}"), on);
         match (name, on) {
             ("Sound", true) => "Sound is on".into(),
@@ -134,6 +139,14 @@ impl Pools {
     }
 
     pub(super) fn tell_pool(&mut self, b: &mut Board, shell: &mut Shell, pond: &mut Pond, pool: Rect, dt: f32) -> bool {
+        if pond.tell.effects {
+            self.effects_pool(b, shell, pond);
+            return false;
+        }
+        if b.chip_at("App sounds", b.at(595.0, 46.0), 1.0, None).0 {
+            pond.tell.effects = true;
+            pond.say.clear();
+        }
         let t = &mut pond.tell;
         let mut moving = false;
         for (n, (name, ..)) in THINGS.iter().enumerate() {
@@ -239,6 +252,79 @@ impl Pools {
             pond.say = if now { "Starts when you turn on this PC" } else { "Starts only when you open it" }.into();
         }
         moving
+    }
+
+    fn effects_pool(&mut self, b: &mut Board, shell: &mut Shell, pond: &mut Pond) {
+        use super::super::sounds::CUES;
+        if b.chip_at("Done", b.at(595.0, 46.0), 1.0, None).0 {
+            pond.tell.effects = false;
+            pond.say.clear();
+            return;
+        }
+        let muted = !self.teller.rules.sound;
+        if b.chip("Mute all", 300.0, 46.0, 0.0, muted) {
+            self.tell_put(shell, 5, muted);
+        }
+        let sounds = &self.teller.sounds;
+        let gaming = sounds.gaming();
+        if b.chip("Gaming mode", 410.0, 46.0, 0.0, gaming) {
+            sounds.set_gaming(shell, !gaming);
+        }
+        pond.say = if !self.teller.rules.sound {
+            "Alerts and previews are muted. Call audio and media still play."
+        } else if sounds.gaming() {
+            "Gaming mode silences interactions. Notifications and previews still play."
+        } else {
+            "Gaming mode silences interactions without muting notifications."
+        }.into();
+        for (i, (cue, name, _)) in CUES.into_iter().enumerate() {
+            let y = 104.0 + i as f32 * 37.0;
+            let mut level = sounds.level(cue);
+            if b.chip(name, 68.0, y, 0.0, level.on) {
+                level.on = !level.on;
+                sounds.adjust(shell, cue, level);
+            }
+            let id = Id::new(("effect volume", name));
+            let (a, z) = (b.at(210.0, y), b.at(532.0, y));
+            let r = Rect::from_center_size((a + z) * 0.5, vec2(z.x - a.x + 20.0, b.px(30.0)));
+            let mut save = false;
+            if b.live {
+                let q = b.ctx.interact(id, r, Rect::EVERYTHING, b.layer, Sense::Drag);
+                b.ctx.focusable(id);
+                if q.hovered || q.held { b.ctx.cursor = Cursor::Pointer; }
+                if let Some(p) = q.pointer.filter(|_| q.held || q.pressed || q.released) {
+                    level.volume = ((p.x - a.x) * 100.0 / (z.x - a.x)).round().clamp(0.0, 100.0) as u8;
+                    save = q.released;
+                }
+                if b.ctx.shows_focus(id) {
+                    if b.ctx.input.key(Key::Left) {
+                        level.volume = level.volume.saturating_sub(5);
+                        save = true;
+                    } else if b.ctx.input.key(Key::Right) {
+                        level.volume = (level.volume + 5).min(100);
+                        save = true;
+                    }
+                }
+                if let Some(node) = b.ctx.access_node(id, Role::Slider, r, b.layer) {
+                    node.label(&format!("{name} volume"));
+                    node.value(format!("{}%", level.volume));
+                }
+            }
+            if save { sounds.adjust(shell, cue, level); }
+            let knob = a + (z - a) * (level.volume as f32 / 100.0);
+            let ink = if level.on { MILK } else { Color::white(0.46) };
+            for (end, color) in [(z, Color::white(0.15)), (knob, ink)] {
+                let track = Rect::from_min_size(a - vec2(0.0, 2.0), vec2(end.x - a.x, 4.0));
+                if track.width() > 0.0 { b.paint().fill(track, Corner::Capsule, color); }
+            }
+            b.bead(knob, b.px(7.0), ink, if b.ctx.shows_focus(id) { 1.0 } else { 0.0 });
+            b.words(&format!("{}%", level.volume), b.at(588.0, y), b.size(13.0), Weight::Medium, ink, 1.0);
+            let at = b.at(627.0, y);
+            let q = b.touch(id.with("play"), at, b.px(12.0), Role::Button, &format!("Preview {name}"), "");
+            b.dot(at, b.px(14.0), Color::white(if q.over { 0.26 } else { 0.12 }));
+            b.icon(at + vec2(1.0, 0.0), b.px(13.0), Icon::Play, Color::white(if muted { 0.4 } else { 1.0 }));
+            if q.done == Some(true) { sounds.preview(cue); }
+        }
     }
 
     pub(super) fn tell_mini(&self, b: &mut Board, at: Vec2, r: f32) {

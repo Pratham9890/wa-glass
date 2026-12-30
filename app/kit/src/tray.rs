@@ -593,6 +593,16 @@ fn answered(args: &Option<IInspectable>) -> Option<String> {
     Some(text)
 }
 
+/// Called on the COM-initialized notification thread after submitting a toast.
+pub fn alerts_allowed() -> bool {
+    use windows::UI::Notifications::ToastNotificationMode;
+    use windows::Win32::UI::Shell::{SHQueryUserNotificationState, QUNS_ACCEPTS_NOTIFICATIONS};
+    let mode = ToastNotificationManager::GetDefault().and_then(|manager| manager.NotificationMode());
+    // Older Windows versions only expose the shell notification state.
+    mode.map_or(true, |m| m == ToastNotificationMode::Unrestricted) &&
+        unsafe { SHQueryUserNotificationState() }.is_ok_and(|s| s == QUNS_ACCEPTS_NOTIFICATIONS)
+}
+
 fn check_setting(setting: windows::core::Result<NotificationSetting>) -> Result<(), String> {
     match setting {
         Ok(NotificationSetting::Enabled) => Ok(()),

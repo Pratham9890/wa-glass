@@ -734,7 +734,11 @@ impl Pools {
             ctx.interact(Id::new("pond pool"), pool, Rect::EVERYTHING, layer, Sense::Drag);
             let mut b = Board { ctx, layer, map, clip, seen, live: open && pond.on && seen > 0.5, grab: &mut grab, key: "" };
             let title = b.size(20.0);
-            let head = if page == Place::Keep { self.keep_title(&pond) } else { page.name().to_string() };
+            let head = match page {
+                Place::Keep => self.keep_title(&pond),
+                Place::Tell if pond.tell.effects => "App sounds".into(),
+                _ => page.name().to_string(),
+            };
             let from = b.at(64.0, 46.0);
             b.words(&head, from, title, Weight::Semibold, Color::WHITE, 0.0);
             if let Some(n) = b.ctx.access_node(Id::new("pond title"), Role::Label, Rect::from_min_size(from - vec2(0.0, 12.0), vec2(200.0, 24.0)), layer) {
