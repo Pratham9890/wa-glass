@@ -77,6 +77,38 @@ impl Pending {
     }
 }
 
+/// Progress is replaceable until a completion or failure for that transfer.
+/// Keep durable events in arrival order, even when a file is retried.
+#[derive(Default)]
+struct Inbox {
+    events: Vec<(String, News)>,
+    progress: HashMap<(String, PersonId, String), usize>,
+}
+
+impl Inbox {
+    fn push(&mut self, key: String, news: News) {
+        match &news {
+            News::Part { chat, id, .. } => {
+                let slot = self.progress.entry((key.clone(), chat.clone(), id.clone())).or_insert(self.events.len());
+                if let Some(event) = self.events.get_mut(*slot) {
+                    event.1 = news;
+                    return;
+                }
+            }
+            News::File { chat, id, .. } => {
+                self.progress.remove(&(key.clone(), chat.clone(), id.clone()));
+            }
+            News::Status { chat, ids, status: Status::Failed } => {
+                for id in ids {
+                    self.progress.remove(&(key.clone(), chat.clone(), id.clone()));
+                }
+            }
+            _ => {}
+        }
+        self.events.push((key, news));
+    }
+}
+
 pub struct Office {
     pub all: Vec<Acc>,
     /// The account that is shown.
@@ -92,7 +124,7 @@ pub struct Office {
     pub(super) writing: Option<(usize, f64)>,
     typing_since: HashMap<usize, f64>,
     /// Came while the window was hidden.
-    held: Vec<(String, News)>,
+    held: Inbox,
     pending: Pending,
 }
 
@@ -108,7 +140,7 @@ impl Office {
             front: false,
             writing: None,
             typing_since: HashMap::new(),
-            held: Vec::new(),
+            held: Inbox::default(),
             pending: Pending::default(),
         }
     }
@@ -117,7 +149,7 @@ impl Office {
     }
     fn hold(&mut self, key: String, news: News) {
         self.pending.record(&key, &news);
-        self.held.push((key, news));
+        self.held.push(key, news);
     }
     pub fn key(&self) -> String {
         self.acc().map_or(String::new(), |a| a.info.key.clone())
@@ -661,7 +693,7 @@ impl Pools {
         }
         self.listen(shell);
         self.office.pending = Pending::default();
-        for (key, news) in std::mem::take(&mut self.office.held) {
+        for (key, news) in std::mem::take(&mut self.office.held).events {
             let Some(n) = self.office.all.iter().position(|a| a.info.key == key) else { continue };
             self.heard(ctx, shell, n, news);
             ctx.request_repaint();
@@ -888,7 +920,6 @@ impl Pools {
             News::Readers { id, who, .. } if here => self.readers_came(id, who),
             News::Packs(all) if here => self.packs_came(ctx, all),
             News::PackCame(done) if here => self.pack_came(ctx, shell, done),
-            News::Reacted { chat, who, emoji, to, time } => self.tell_reaction(shell, n, &chat, &who, &emoji, &to, time),
             News::Hushed(all) if here => self.sheets.hushed = all.into_iter().collect(),
             News::Call(c) if here => self.call_came(c),
             News::Privacy(all) if here => self.sheets.privacy = all,
@@ -993,6 +1024,12 @@ impl Pools {
             if let Some(n) = self.office.all.iter().position(|a| a.info.key == key) {
                 match &news {
                     News::Message(m) => self.tell(shell, n, m),
+                    // A reaction alert has no rendering work. Deliver it on wake,
+                    // before the alert expires, and never replay it on restore.
+                    News::Reacted { chat, who, emoji, to, time } => {
+                        self.tell_reaction(shell, n, chat, who, emoji, to, *time);
+                        continue;
+                    }
                     News::Ringing { who, video, on, .. } => self.tell_call(shell, n, who, *video, *on),
                     _ => {}
                 }
@@ -1096,6 +1133,26 @@ fn read_face(tell: &glass_kit::jobs::Tell<Back>, key: &str, id: PersonId, file: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn progress_is_bounded_per_transfer_and_retries_keep_their_place() {
+        let mut inbox = Inbox::default();
+        let part = |chat: &str, part| News::Part { chat: chat.into(), id: "file".into(), part };
+        for i in 0..10_000 {
+            inbox.push("a".into(), part("chat", i as f32 / 10_000.0));
+        }
+        inbox.push("b".into(), part("chat", 0.4));
+        inbox.push("a".into(), part("other", 0.2));
+        assert_eq!(inbox.events.len(), 3);
+        assert!(matches!(inbox.events[0].1, News::Part { part, .. } if part > 0.99));
+        inbox.push("a".into(), News::Status { chat: "chat".into(), ids: vec!["file".into()], status: Status::Failed });
+        inbox.push("a".into(), part("chat", 0.0));
+        inbox.push("a".into(), News::File { chat: "chat".into(), id: "file".into(), file: Err("offline".into()) });
+        inbox.push("a".into(), part("chat", 0.1));
+        assert_eq!(inbox.events.len(), 7);
+        assert!(matches!(inbox.events[4].1, News::Part { part: 0.0, .. }));
+        assert!(matches!(inbox.events[6].1, News::Part { part: 0.1, .. }));
+    }
 
     #[test]
     fn hidden_reads_only_clear_the_matching_chat_and_account() {
