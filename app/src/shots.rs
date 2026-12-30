@@ -1665,6 +1665,16 @@ fn side(s: &mut Shots<Pools>) -> Result<(), String> {
     s.press_on("Move to the side of the screen")?;
     s.film_with("the window drains", 16, 3)?;
     s.save("only the drop")?;
+    s.rest();
+    let notch = s.shell().sheet_at;
+    let at = notch.intersect(screen).center();
+    s.point(at.x, at.y);
+    s.rest();
+    expect(s.shell().sheet_at == notch, "hovering reveals the count without moving the notch")?;
+    s.save("unread count on hover")?;
+    s.point(screen.center().x, screen.center().y);
+    s.rest();
+    s.save("quiet unread dot")?;
     s.press_on("Open WA Glass")?;
     s.film_with("the strip comes out", 12, 3)?;
     s.save("the strip")?;
@@ -1697,6 +1707,20 @@ fn side(s: &mut Shots<Pools>) -> Result<(), String> {
     s.rest();
     // One is dragged onto the other, which makes room.
     if !small {
+        let from = s.find("Dad").ok_or("no Dad")?.center();
+        s.hold(from, from + vec2(-15.0, 14.0));
+        s.let_go();
+        s.rest();
+        expect(!s.app().side.joined.is_empty(), "nearby chats snap together")?;
+        s.save("joined chats")?;
+        let from = s.find("Dad").ok_or("no Dad")?.center();
+        s.hold(from, from - vec2(60.0, 0.0));
+        expect(!s.app().side.joined.is_empty(), "the glass stretches")?;
+        s.save("stretched glass")?;
+        s.step(&[Event::PointerMoved(from - vec2(112.0, 0.0))]);
+        s.let_go();
+        s.rest();
+        expect(s.app().side.joined.is_empty(), "pulling further separates the chats")?;
         let from = s.find("Dad").ok_or("no Dad")?.center();
         s.hold(from, vec2(screen.max.x - 660.0, from.y + 40.0));
         s.save("a chat in the hand")?;

@@ -89,6 +89,26 @@ impl Pools {
                 }
             }
         }
+        // Share the very same glass as the cards. Use the spring positions,
+        // not the pointer, so the neck stays attached while they catch up.
+        if shell.side() {
+            for &(a, b) in &self.side.joined {
+                let (mut left, mut right) = (self.flow.blobs[a].card(), self.flow.blobs[b].card());
+                if left.min.x > right.min.x { std::mem::swap(&mut left, &mut right); }
+                let gap = right.min.x - left.max.x;
+                let offset = (left.center().y - right.center().y).abs();
+                if gap <= 0.0 || gap >= 96.0 || offset >= 80.0 { continue; }
+                let pull = smoothstep(12.0, 96.0, gap.max(offset));
+                let y = (left.center().y + right.center().y) * 0.5;
+                let tint = Some(DARK.alpha(0.68));
+                let half = lerp(39.0, 2.0, pull);
+                let neck = rect(left.max.x - 12.0, y - half, gap + 24.0, 2.0 * half);
+                shapes.push(GlassShape::new(neck, Corner::Capsule).tint(tint));
+                for x in [left.max.x - 8.0, right.min.x + 8.0] {
+                    shapes.push(circle(vec2(x, y), half * 0.65 + 12.0).tint(tint));
+                }
+            }
+        }
         // The bars go away while one chat fills the window.
         let t = self.bars.value;
         if t > 0.05 {

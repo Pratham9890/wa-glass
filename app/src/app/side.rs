@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use glass_kit::prelude::*;
 use glass_kit::rust_glass::accessibility::Role;
 
-use super::people::{INK, MILK};
+use super::people::MILK;
 use super::{Drag, Pools, flow, tap};
 
 /// The notch at the edge: how far it stands out, how tall it is, how round its
@@ -37,12 +37,13 @@ pub struct Side {
     pub open: bool,
     /// How much of the strip is there.
     t: Spring,
-    over: Spring,
     /// Dragged: where it started, from the mouse to its middle, and moved.
     hold: Option<(Vec2, Vec2, bool)>,
     pub at: Vec2,
     /// The middle of chats that float.
     spots: HashMap<usize, Vec2>,
+    /// Pairs joined by dragging. A middle chat may have a neighbour on each side.
+    pub(crate) joined: Vec<(usize, usize)>,
     /// Chats in an edge: at the right one, and how far down.
     pub tucked: HashMap<usize, (bool, f32)>,
     /// Shows itself, to measure how fast it is: the next step.
@@ -61,10 +62,11 @@ impl Side {
         let right = shell.settings.get("side").is_none_or(|s| s.starts_with('r'));
         let y = shell.settings.read("side height").unwrap_or(0.5);
         let rest = Spring::new(0.0);
-        Self { right, y, open: false, t: rest, over: rest, hold: None, at: Vec2::ZERO, spots: HashMap::new(), tucked: HashMap::new(), show: None, up: None, hush: rest, gave: false }
+        Self { right, y, open: false, t: rest, hold: None, at: Vec2::ZERO, spots: HashMap::new(), joined: Vec::new(), tucked: HashMap::new(), show: None, up: None, hush: rest, gave: false }
     }
     pub fn clear(&mut self) {
         self.spots.clear();
+        self.joined.clear();
         self.tucked.clear();
     }
 }
@@ -72,6 +74,22 @@ impl Side {
 fn overlap(a: Rect, b: Rect) -> bool {
     let i = a.intersect(b);
     i.width() > 1.0 && i.height() > 1.0
+}
+
+// Only catch near an aligned side. The wider release zone lets the neck
+// stretch without repeatedly reconnecting at the same pointer position.
+fn magnet(mid: Vec2, other: Vec2, width: f32, joined: bool) -> Option<Vec2> {
+    let dx = mid.x - other.x;
+    let gap = dx.abs() - width;
+    let dy = (mid.y - other.y).abs();
+    if gap < -32.0 || gap > if joined { 96.0 } else { 44.0 }
+        || dy > if joined { 80.0 } else { 52.0 }
+    {
+        return None;
+    }
+    let aligned = other + vec2(dx.signum() * (width + 12.0), 0.0);
+    let pull = smoothstep(30.0, 82.0, gap.max(dy));
+    Some(aligned.lerp(mid, pull))
 }
 
 /// Moves chats apart, sideways if there is room. `first` stays where it is.
@@ -142,7 +160,7 @@ impl Pools {
         let size = vec2(OUT + BEYOND, TALL) + vec2(12.0, 26.0) * self.hand.swell.value;
         let half = size.y * 0.5;
         let y = (area.min.y + self.side.y * area.height()).clamp(area.min.y + half + 12.0, area.max.y - half - 12.0);
-        let inside = size.x * 0.5 - BEYOND + 7.0 * self.side.over.value;
+        let inside = size.x * 0.5 - BEYOND;
         let x = if self.side.right { area.max.x - inside } else { area.min.x + inside };
         // Beyond the edge while the pool with files stands there.
         let x = if !self.hand.hides { x } else if self.side.right { area.max.x + size.x } else { area.min.x - size.x };
@@ -329,6 +347,7 @@ impl Pools {
             self.side.spots.insert(k, p);
         }
         self.side.spots.retain(|k, _| self.shown.open.contains(k));
+        self.side.joined.retain(|(a, b)| self.shown.open.contains(a) && self.shown.open.contains(b));
         let mut all: Vec<(usize, Vec2)> = self.shown.open.iter().map(|k| (*k, self.side.spots[k])).collect();
         let held = self.drag.as_ref().filter(|d| d.moved && self.shown.open.contains(&d.who)).map(|d| d.who);
         apart(free, size, held.or(self.shown.focus).unwrap_or(0), &mut all);
@@ -400,9 +419,6 @@ impl Pools {
                 ctx.cursor = Cursor::Pointer;
             }
         }
-        if self.side.over.step((small && hit.hovered) as u8 as f32, ctx.tuning(Tuning::new(0.3, 0.7)), ctx.dt * shell.pace) {
-            ctx.request_repaint();
-        }
         if hit.pressed && let Some(p) = hit.pointer {
             self.side.hold = Some((p, r.center() - p, false));
         }
@@ -435,21 +451,24 @@ impl Pools {
             n.label("Open WA Glass");
         }
         if gone > 0.01 {
-            // In the middle of what is seen, one above the other.
-            let seen = r.intersect(ctx.screen);
+            // The mark stays centered as messages arrive and the dot changes to a count.
+            let c = r.intersect(ctx.screen).center();
             let new = self.accounts().iter().map(|a| a.unread).sum::<u32>();
-            let c = seen.center() + vec2(0.0, if new > 0 { 14.0 } else { 0.0 });
+            let reveal = small && (hit.hovered || ctx.shows_focus(id)) && self.side.hold.is_none() && !self.hand.on();
             let mut p = ctx.painter(layer, Rect::EVERYTHING);
             p.opacity = gone;
             p.icon(c, 24.0, Icon::Chat, Color::WHITE);
             if new > 0 {
-                let l = ctx.text.layout(&new.min(999).to_string(), &TextStyle::new(12.0).weight(Weight::Semibold));
-                let c = c - vec2(0.0, 30.0);
-                let b = Rect::from_center_size(c, vec2((l.size.x + 12.0).max(20.0), 20.0));
-                let mut p = ctx.painter(layer, Rect::EVERYTHING);
-                p.opacity = gone;
-                p.fill(b, Corner::Capsule, MILK);
-                p.text_centered(b, &l, INK, 1.0);
+                let at = c - vec2(0.0, 23.0);
+                if reveal {
+                    let text = if new > 999 { "999+".into() } else { new.to_string() };
+                    let l = ctx.text.layout(&text, &TextStyle::new(12.0).weight(Weight::Semibold));
+                    let mut p = ctx.painter(layer, Rect::EVERYTHING);
+                    p.opacity = gone;
+                    p.text_centered(Rect::from_center_size(at, l.size), &l, MILK, 1.0);
+                } else {
+                    p.fill(Rect::from_center_size(at, Vec2::splat(5.0)), Corner::Capsule, MILK);
+                }
             }
         }
 
@@ -503,7 +522,29 @@ impl Pools {
         let area = ctx.screen;
         let size = vec2(CHAT.x.min(area.width() - 24.0), CHAT.y.min(area.height() - 24.0));
         // From its drop to its middle.
-        let mid = p + d.off + size * 0.5 - vec2(flow::INSET, flow::RISE);
+        let mut mid = p + d.off + size * 0.5 - vec2(flow::INSET, flow::RISE);
+        let edge = if p.x < area.min.x + NEAR { Some(false) } else if p.x > area.max.x - NEAR { Some(true) } else { None };
+        if open && d.moved {
+            let raw = mid;
+            let mut best = f32::INFINITY;
+            for &other in &self.shown.open {
+                if k == other { continue; }
+                let Some(&anchor) = self.side.spots.get(&other) else { continue };
+                let pair = (k.min(other), k.max(other));
+                let joined = self.side.joined.contains(&pair);
+                let target = magnet(raw, anchor, size.x, joined).filter(|_| edge.is_none());
+                if let Some(target) = target {
+                    if !joined { self.side.joined.push(pair); }
+                    let distance = (raw - target).length();
+                    if distance < best {
+                        mid = target;
+                        best = distance;
+                    }
+                } else if joined {
+                    self.side.joined.retain(|&j| j != pair);
+                }
+            }
+        }
         if !done {
             if open && d.moved && self.side.spots.get(&k) != Some(&mid) {
                 self.side.spots.insert(k, mid);
@@ -517,7 +558,6 @@ impl Pools {
             return open;
         }
         self.dirty = true;
-        let edge = if p.x < area.min.x + NEAR { Some(false) } else if p.x > area.max.x - NEAR { Some(true) } else { None };
         match (d.moved, edge) {
             (false, _) => self.open(ctx, shell, k),
             (true, Some(right)) => {
@@ -577,6 +617,19 @@ impl Pools {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn snapping_has_room_to_stretch_before_releasing() {
+        let at = vec2(650.0, 380.0);
+        for sign in [-1.0, 1.0] {
+            let near = |gap| at + vec2(sign * (CHAT.x + gap), 15.0);
+            assert_eq!(magnet(near(26.0), at, CHAT.x, false), Some(at + vec2(sign * (CHAT.x + 12.0), 0.0)));
+            assert!(magnet(near(72.0), at, CHAT.x, true).is_some());
+            assert!(magnet(near(72.0), at, CHAT.x, false).is_none());
+            assert!(magnet(near(110.0), at, CHAT.x, true).is_none());
+            assert!(magnet(at, at, CHAT.x, true).is_none());
+        }
+    }
 
     /// Wherever chats are dropped, they end beside each other on the screen.
     #[test]
