@@ -230,9 +230,9 @@ impl Pools {
                 let name = self.title_of(id);
                 // Room at the right end for the two buttons.
                 let r = self.face_row(ui, Id::new(("friend", id)), id, "", form::End::Word("                        "));
-                if form::beside(ui, Id::new(("call friend", id)), r.rect, 0, Icon::Phone, &format!("Call {name}")) {
+                if form::beside(ui, Id::new(("call friend", id)), r.rect, 1, Icon::Phone, &format!("Call {name}")) {
                     self.call_out(ui.ctx, shell, id, false);
-                } else if form::beside(ui, Id::new(("video friend", id)), r.rect, 1, Icon::Video, &format!("Video call {name}")) {
+                } else if form::beside(ui, Id::new(("video friend", id)), r.rect, 0, Icon::Video, &format!("Video call {name}")) {
                     self.call_out(ui.ctx, shell, id, true);
                 } else if r.clicked {
                     self.talk_to(ui.ctx, shell, id);

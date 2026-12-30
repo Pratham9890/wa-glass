@@ -802,11 +802,11 @@ fn thirteenth(s: &mut Shots<Pools>) -> Result<(), String> {
     expect(s.shell().settings.read::<bool>("effect Unsnap") == Some(false), "unsnap is off")?;
     s.save("app sounds")?;
     s.press_on("Gaming mode")?;
-    s.press_on("Mute all")?;
+    s.press_on("Sound")?;
     s.rest();
     expect(!s.app().teller.rules.sound && s.app().teller.sounds.gaming(), "muted in gaming mode")?;
     s.press_on("Preview Snap")?;
-    s.press_on("Mute all")?;
+    s.press_on("Sound")?;
     s.press_on("Gaming mode")?;
     s.press_on("Done")?;
     s.rest();
@@ -920,11 +920,27 @@ fn thirteenth(s: &mut Shots<Pools>) -> Result<(), String> {
     s.press_on("Back to the settings")?;
     s.rest();
     // Microphone and camera go off with the page.
-    s.press_on("Sound and camera")?;
+    s.press_on("Audio devices and camera")?;
     s.rest();
     s.save("devices")?;
+    let mic = s.find("Desk microphone").ok_or("missing mic")?;
+    let headset = s.find("Headset").ok_or("missing headset")?;
+    expect(headset.min.y - mic.max.y >= 4.0, "device hit areas do not overlap")?;
+    s.press(mic.min.x + 6.0, mic.max.y - 1.0);
+    expect(s.app().voice.mic == "Desk microphone", "lower edge picks the right mic")?;
     s.press_on("Headset")?;
     expect(s.app().voice.mic == "Headset", "another microphone")?;
+    let speakers = middle(s, "Speakers")?;
+    if let Some(devices) = &mut s.app().voice.devices {
+        for i in 3..=8 {
+            let name = format!("Output {i}");
+            devices[1].push(glass_kit::sound::Device { id: name.clone(), name });
+        }
+    }
+    s.rest();
+    s.scroll(speakers.x, speakers.y, 1000.0);
+    s.press_on("Output 8")?;
+    expect(s.app().voice.speaker == "Output 8", "last speaker can be selected")?;
     s.press_on("Test the microphone")?;
     s.press_on("Test the camera")?;
     s.wait(0.6);
@@ -1171,6 +1187,9 @@ fn ninth(s: &mut Shots<Pools>) -> Result<(), String> {
     s.film_with("Maya shows a picture, too", 8, 2)?;
     s.wait(0.6);
     s.save("both are seen")?;
+    let settings = s.find("Settings").ok_or("missing window controls")?;
+    let shrink = s.find("Make the call small").ok_or("missing call controls")?;
+    expect(!settings.intersect(shrink).is_positive(), "video controls clear Settings")?;
     s.press_on("Make the call small")?;
     s.film_with("the call gets small", 12, 2)?;
     s.wait(0.5);
@@ -1482,7 +1501,11 @@ fn tenth(s: &mut Shots<Pools>) -> Result<(), String> {
     s.press_on("Small moons")?;
     s.wait(0.6);
     s.save("the stickers of a pack")?;
-    s.press_on("Remove this pack")?;
+    let remove = s.find("Remove this pack").ok_or("missing pack action")?;
+    let fourth = s.find("Send sticker 4").ok_or("missing fourth sticker")?;
+    expect(remove.max.y < fourth.min.y, "pack action clears the sticker grid")?;
+    s.press(remove.center().x, remove.max.y - 1.0);
+    expect(s.app().emoji.packs.len() == 1, "bottom of remove button removes only the pack")?;
     s.rest();
     s.save("a pack is not kept any more")?;
     s.press_on("Undo")?;
@@ -1647,6 +1670,12 @@ fn twelfth(s: &mut Shots<Pools>) -> Result<(), String> {
     });
     open(s, Page::Calls);
     s.save("favorites to call")?;
+    // The history below Favorites can contain the same names.
+    let nodes = s.ctx().access_nodes();
+    let first = |label: &str| nodes.iter().find(|node| node.label == label).map(|node| node.rect);
+    let voice = first("Call Maya").ok_or("missing favorite voice call")?;
+    let video = first("Video call Maya").ok_or("missing favorite video call")?;
+    expect(voice.center().x < video.center().x, "voice before video in favorites")?;
     open(s, Page::Updates);
     s.press_on("Channels")?;
     s.save("channels")?;

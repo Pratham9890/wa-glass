@@ -234,7 +234,8 @@ impl Pools {
             if super::tap(ui, Id::new("pack drop"), vec2(r.max.x - 14.0, top + 11.0), 28.0, Icon::Trash, "Remove this pack", Color::TRANSPARENT, Color::white(0.85)) {
                 *does = Some(Row::Drops(p.id.clone()));
             }
-            top += 26.0;
+            // Leave a gap between the pack action and the first scrollable row.
+            top += 38.0;
         }
         Rect { min: vec2(r.min.x, top), max: r.max }
     }

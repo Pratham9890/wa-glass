@@ -61,7 +61,7 @@ impl Place {
             Place::Look => "How chats look",
             Place::Keep => "What this PC keeps",
             Place::You => "Your profile",
-            Place::Sound => "Sound and camera",
+            Place::Sound => "Audio devices and camera",
             Place::Lock => "Password",
             Place::Glass => "The glass",
             Place::Keys => "Keys and about",
@@ -458,15 +458,17 @@ impl Board<'_> {
     /// The same at a place of the window. Without `on` it is only something to
     /// press. Also returns how wide it is.
     fn chip_at(&mut self, name: &str, at: Vec2, side: f32, on: Option<bool>) -> (bool, f32) {
+        self.chip_id(Id::new(("pond chip", self.key, name)), name, at, side, on)
+    }
+    fn chip_id(&mut self, id: Id, name: &str, at: Vec2, side: f32, on: Option<bool>) -> (bool, f32) {
         let size = self.size(12.5);
         let l = self.ctx.text.layout(name, &TextStyle::new(size).weight(Weight::Medium));
         let ball = if on.is_some() { size + 9.0 } else { 0.0 };
         let wide = ball + l.size.x;
         let r = Rect::from_min_size(at - vec2(wide * side, 13.0), vec2(wide, 26.0));
-        let id = Id::new(("pond chip", self.key, name));
         let mut hit = false;
         if self.live {
-            let q = self.ctx.interact(id, r.expand2(vec2(7.0, 2.0)), Rect::EVERYTHING, self.layer, Sense::Click);
+            let q = self.ctx.interact(id, r.expand2(vec2(7.0, 2.0)), self.clip, self.layer, Sense::Click);
             self.ctx.focusable(id);
             if let Some(n) = self.ctx.access_node(id, if on.is_some() { Role::Switch } else { Role::Button }, r, self.layer) {
                 n.label(name);
@@ -877,7 +879,8 @@ impl Pools {
             // The name, readable on whatever is behind the window.
             b.seen = (r / 17.0).clamp(0.0, 1.0);
             let big = smoothstep(30.0, 52.0, r);
-            label(&mut b, p.name(), at + vec2(0.0, real + 13.0 * map.s.min(1.4)), lerp(11.5, 13.5, big));
+            let caption = if p == Place::Sound { "Devices" } else { p.name() };
+            label(&mut b, caption, at + vec2(0.0, real + 13.0 * map.s.min(1.4)), lerp(11.5, 13.5, big));
         }
         let r = pond.me.r.now();
         if r > 1.0 && page != Some(Place::See) {
