@@ -40,6 +40,7 @@ struct State {
 
 impl Sounds {
     pub fn new(shell: &Shell, master: bool) -> Self {
+        glass_kit::capture::automatic_game_mode(!shell.testing && shell.settings.read("auto gaming").unwrap_or(true));
         let levels = CUES.map(|(_, name, _)| Level {
             on: shell.settings.read(&format!("effect {name}")).unwrap_or(true),
             volume: shell.settings.read(&format!("volume {name}")).unwrap_or(100u8).min(100),
@@ -81,7 +82,7 @@ impl Sounds {
     fn start(&self, cue: Cue, preview: bool) {
         let mut s = self.0.lock().unwrap();
         let i = cue as usize;
-        let Some(gain) = s.levels[i].gain(cue, s.enabled, s.gaming, preview) else { return };
+        let Some(gain) = s.levels[i].gain(cue, s.enabled, s.gaming || glass_kit::capture::gaming(), preview) else { return };
         // One voice per effect. Albums and grouped deliveries share a cue.
         let gap = if cue == Receive { 650 } else { 110 };
         if !preview && s.playing[i].as_ref().is_some_and(|(at, _)| at.elapsed() < Duration::from_millis(gap)) {

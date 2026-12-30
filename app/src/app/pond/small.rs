@@ -393,6 +393,25 @@ impl Pools {
                 a.label(format!("{key}: {what}"));
             }
         }
+        let key = self.side.shortcut;
+        let button = if self.side.choosing_key { "Press a letter".into() } else {
+            key.map_or_else(|| "Set shortcut".into(), |c| format!("Ctrl + Alt + {c}"))
+        };
+        b.words("Global sidebar", b.at(358.0, 275.0), b.size(13.0), Weight::Medium, Color::WHITE, 0.0);
+        if b.chip_at(&button, b.at(470.0, 275.0), 0.0, None).0 {
+            self.side.choosing_key = !self.side.choosing_key;
+        }
+        let off = key.is_some() && b.chip_at("Off", b.at(637.0, 275.0), 1.0, None).0;
+        let letter = (b.live && self.side.choosing_key).then(|| b.ctx.input.keys.iter().find_map(|(key, mods)| match key {
+            Key::Char(c) if !mods.command && !mods.alt && c.is_ascii_alphabetic() => Some(c.to_ascii_uppercase()),
+            _ => None,
+        })).flatten();
+        if off || letter.is_some() {
+            self.side.choosing_key = false;
+            if self.bind_sidebar(b.ctx, shell, letter) {
+                shell.settings.set("sidebar shortcut", letter.unwrap_or('-'));
+            }
+        }
         let at = b.at(64.0, 268.0);
         b.words(concat!("WA Glass ", env!("CARGO_PKG_VERSION")), at, b.size(13.5), Weight::Semibold, Color::WHITE, 0.0);
         let at = b.at(64.0, 285.0);

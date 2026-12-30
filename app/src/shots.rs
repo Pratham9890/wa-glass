@@ -801,6 +801,10 @@ fn thirteenth(s: &mut Shots<Pools>) -> Result<(), String> {
     s.rest();
     expect(s.shell().settings.read::<bool>("effect Unsnap") == Some(false), "unsnap is off")?;
     s.save("app sounds")?;
+    s.press_on("Auto")?;
+    s.rest();
+    expect(s.shell().settings.read::<bool>("auto gaming") == Some(false), "auto mode disabled independently")?;
+    s.press_on("Auto")?;
     s.press_on("Gaming mode")?;
     s.press_on("Sound")?;
     s.rest();
@@ -968,6 +972,13 @@ fn thirteenth(s: &mut Shots<Pools>) -> Result<(), String> {
     s.press_on("Keys and about")?;
     s.rest();
     s.save("keys")?;
+    s.press_on("Ctrl + Alt + W")?;
+    s.key(Key::Char('j'));
+    s.rest();
+    expect(s.app().side.shortcut == Some('J'), "shortcut changed")?;
+    s.press_on("Off")?;
+    s.rest();
+    expect(s.app().side.shortcut.is_none(), "shortcut disabled")?;
     // The button leads back to the people, with the chats that were open.
     s.press_on("Settings")?;
     s.film_with("the people come back", 14, 2)?;
@@ -1724,6 +1735,15 @@ fn side(s: &mut Shots<Pools>) -> Result<(), String> {
     s.point(screen.center().x, screen.center().y);
     s.rest();
     s.save("quiet unread dot")?;
+    s.with(|a, ctx, shell| a.sidebar_shortcut(ctx, shell, false));
+    s.rest();
+    expect(s.app().side.open, "shortcut opens strip")?;
+    s.with(|a, ctx, shell| a.sidebar_shortcut(ctx, shell, true));
+    s.rest();
+    expect(s.app().side.open, "restoring keeps the strip open")?;
+    s.with(|a, ctx, shell| a.sidebar_shortcut(ctx, shell, false));
+    s.rest();
+    expect(!s.app().side.open, "shortcut closes strip")?;
     s.press_on("Open WA Glass")?;
     s.film_with("the strip comes out", 12, 3)?;
     s.save("the strip")?;
@@ -1733,6 +1753,12 @@ fn side(s: &mut Shots<Pools>) -> Result<(), String> {
     s.press_on("Dad")?;
     s.rest();
     s.save("two floating chats")?;
+    let floating = s.app().shown.open.clone();
+    for _ in 0..2 {
+        s.with(|a, ctx, shell| a.sidebar_shortcut(ctx, shell, false));
+        s.rest();
+        expect(s.app().shown.open == floating, "shortcut preserves floating chats")?;
+    }
     // What people posted, and the calls, are sheets here.
     open(s, crate::app::sheets::Page::Updates);
     s.save("status in the strip")?;

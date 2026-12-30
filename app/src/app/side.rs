@@ -35,6 +35,9 @@ pub struct Side {
     y: f32,
     /// The strip is there, not only the drop.
     pub open: bool,
+    pub shortcut: Option<char>,
+    pub choosing_key: bool,
+    summon: bool,
     /// How much of the strip is there.
     t: Spring,
     /// Dragged: where it started, from the mouse to its middle, and moved.
@@ -62,7 +65,7 @@ impl Side {
         let right = shell.settings.get("side").is_none_or(|s| s.starts_with('r'));
         let y = shell.settings.read("side height").unwrap_or(0.5);
         let rest = Spring::new(0.0);
-        Self { right, y, open: false, t: rest, hold: None, at: Vec2::ZERO, spots: HashMap::new(), joined: Vec::new(), tucked: HashMap::new(), show: None, up: None, hush: rest, gave: false }
+        Self { right, y, open: false, shortcut: None, choosing_key: false, summon: false, t: rest, hold: None, at: Vec2::ZERO, spots: HashMap::new(), joined: Vec::new(), tucked: HashMap::new(), show: None, up: None, hush: rest, gave: false }
     }
     pub fn clear(&mut self) {
         self.spots.clear();
@@ -173,6 +176,38 @@ impl Pools {
         Rect::from_center_size(vec2(x, y), size)
     }
 
+    pub(super) fn bind_sidebar(&mut self, ctx: &Context, shell: &mut Shell, key: Option<char>) -> bool {
+        if !self.made_up && !shell.testing && !glass_kit::win::shortcut(shell.window, self.side.shortcut, key, ctx.waker()) {
+            shell.say("Shortcut unavailable. Choose another letter in Keys and about.");
+            return false;
+        }
+        self.side.shortcut = key;
+        true
+    }
+
+    pub fn sidebar_shortcut(&mut self, ctx: &mut Context, shell: &mut Shell, restore: bool) {
+        if self.lock.on || self.login.panel.on || self.side.up.is_some() {
+            glass_kit::win::show(shell.window);
+            return;
+        }
+        if shell.side() && self.side.open && !restore {
+            self.strip_open(false);
+            glass_kit::win::give_way(shell.window);
+        } else {
+            self.pond_close();
+            self.board_close();
+            glass_kit::win::show(shell.window);
+            if shell.side() {
+                self.strip_open(true);
+            } else if shell.go_aside(ctx) {
+                self.side.summon = true;
+            } else if !shell.side_there() {
+                shell.say("Sidebar needs live desktop capture.");
+            }
+        }
+        ctx.request_repaint();
+    }
+
     pub(super) fn aside_ends(&mut self, ctx: &mut Context, shell: &mut Shell) {
         self.side.open = false;
         self.find_close();
@@ -247,6 +282,9 @@ impl Pools {
     /// goes.
     pub(super) fn side_on(&mut self, ctx: &mut Context, shell: &mut Shell) {
         self.put_down(ctx, shell);
+        if let Some(restore) = glass_kit::win::take_shortcut() {
+            self.sidebar_shortcut(ctx, shell, restore);
+        }
         if let Some(n) = self.side.show {
             ctx.request_repaint();
             if ctx.time > 1.0 + n as f64 * 0.6 {
@@ -273,7 +311,7 @@ impl Pools {
             if shell.side_there() && self.side.up.is_none() {
                 self.shown.full = None;
                 self.unphoto();
-                self.side.open = false;
+                self.side.open = std::mem::take(&mut self.side.summon);
                 self.side.clear();
                 self.accounts_page.panel.close();
                 self.find_close();
