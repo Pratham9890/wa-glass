@@ -106,6 +106,10 @@ fn apart(area: Rect, size: Vec2, first: usize, all: &mut [(usize, Vec2)]) {
     all.iter_mut().for_each(|a| a.1 = fit(a.1));
     all.sort_by_key(|a| a.0 != first);
     let clear = |a: Vec2, b: Vec2| (a.x - b.x).abs() > gap.x - 1.0 || (a.y - b.y).abs() > gap.y - 1.0;
+    // Zero displacement is optimal. Most pointer moves need no search.
+    if all.iter().enumerate().all(|(i, a)| all[..i].iter().all(|b| clear(a.1, b.1))) {
+        return;
+    }
     // Where each could go: where it is, next to the first one, or along the
     // edges. The first one only moves if there is no other way.
     let next: Vec<f32> = (0..3).flat_map(|n| [area.min.x + size.x * 0.5 + n as f32 * gap.x, area.max.x - size.x * 0.5 - n as f32 * gap.x]).collect();
@@ -119,28 +123,30 @@ fn apart(area: Rect, size: Vec2, first: usize, all: &mut [(usize, Vec2)]) {
             out
         })
         .collect();
-    let mut best: Option<(f32, Vec<Vec2>)> = None;
-    let mut found: Vec<(f32, Vec<Vec2>)> = vec![(0.0, Vec::new())];
-    for (n, ways) in ways.iter().enumerate() {
-        let heavy = if n == 0 { 20.0 } else { 1.0 };
-        let mut more = Vec::new();
-        for (far, places) in &found {
-            for w in ways.iter().filter(|w| places.iter().all(|p| clear(*p, **w))) {
-                let mut places = places.clone();
-                places.push(*w);
-                more.push((far + (*w - all[n].1).length() * heavy, places));
-            }
+    // Reuse a single path instead of allocating one for every combination.
+    // Visit candidates in the original order so ties settle the same way.
+    fn search(
+        all: &[(usize, Vec2)], ways: &[Vec<Vec2>], clear: &impl Fn(Vec2, Vec2) -> bool,
+        path: &mut Vec<Vec2>, cost: f32, best: &mut (f32, Vec<Vec2>),
+    ) {
+        let n = path.len();
+        if n == all.len() {
+            best.0 = cost;
+            best.1.clone_from(path);
+            return;
         }
-        found = more;
-    }
-    for f in found {
-        if best.as_ref().is_none_or(|b| f.0 < b.0) {
-            best = Some(f);
+        let weight = if n == 0 { 20.0 } else { 1.0 };
+        for &p in &ways[n] {
+            let next = cost + (p - all[n].1).length() * weight;
+            if next >= best.0 || !path.iter().all(|&other| clear(other, p)) { continue; }
+            path.push(p);
+            search(all, ways, clear, path, next, best);
+            path.pop();
         }
     }
-    if let Some((_, places)) = best {
-        all.iter_mut().zip(places).for_each(|(a, p)| a.1 = p);
-    }
+    let mut best = (f32::INFINITY, Vec::new());
+    search(all, &ways, &clear, &mut Vec::with_capacity(all.len()), 0.0, &mut best);
+    all.iter_mut().zip(best.1).for_each(|(a, p)| a.1 = p);
 }
 
 /// How many chats have room beside the strip.
@@ -453,7 +459,7 @@ impl Pools {
         if gone > 0.01 {
             // The mark stays centered as messages arrive and the dot changes to a count.
             let c = r.intersect(ctx.screen).center();
-            let new = self.accounts().iter().map(|a| a.unread).sum::<u32>();
+            let new = self.teller.total_unread;
             let reveal = small && (hit.hovered || ctx.shows_focus(id)) && self.side.hold.is_none() && !self.hand.on();
             let mut p = ctx.painter(layer, Rect::EVERYTHING);
             p.opacity = gone;
