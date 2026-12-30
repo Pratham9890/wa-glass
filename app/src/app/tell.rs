@@ -206,7 +206,8 @@ impl Pools {
         let name = if n == self.office.now { self.title_of(who) } else { "Someone".into() };
         let title = format!("{name} {}", if video { "calls with video" } else { "is calling" });
         // Behind the password nobody sees who it is.
-        let (title, text) = if self.lock.on { ("Someone is calling".to_string(), "Unlock WA Glass to answer") } else { (title, "Click here to answer") };
+        let title = if self.lock.on { "Someone is calling".to_string() } else { title };
+        let text = "Open WA Glass to see the call";
         let note = tray::Note { title, text: text.into(), group: "a call".into(), silent: !self.teller.rules.sound, ..Default::default() };
         let (tell, key) = (self.teller.jobs.tell(), self.office.all[n].info.key.clone());
         std::thread::spawn(move || {

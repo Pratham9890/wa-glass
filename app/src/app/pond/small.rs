@@ -202,15 +202,32 @@ impl Pools {
             // Which one: the one of Windows, or a certain one.
             let now = [&self.voice.mic, &self.voice.speaker, &self.voice.camera][n].clone();
             let none = !all[n].iter().any(|d| d.id == now);
-            b.key = names[n];
             let mut hit = None;
-            for (k, (id, name, on)) in std::iter::once(("", "Windows default", none)).chain(all[n].iter().map(|d| (d.id.as_str(), d.name.as_str(), d.id == now))).take(5).enumerate() {
-                let at = b.at(x - 88.0, 229.0 + 20.5 * k as f32);
-                if b.chip_at(&crate::notify::cut(name, 25), at, 0.0, Some(on)).0 {
-                    hit = Some(id.to_string());
-                }
-            }
-            b.key = "";
+            let area = Rect { min: b.at(x - 95.0, 218.0), max: b.at(x + 95.0, 318.0) };
+            let row = b.px(20.5).max(32.0);
+            let (map, seen, live, layer) = (b.map, b.seen, b.live, b.layer);
+            b.ui(names[n], area, |ui| {
+                ui.spacing = 0.0;
+                ui.clip = ui.clip.intersect(area);
+                ScrollArea::new().id(names[n]).height(area.height()).show_rows(ui, row, all[n].len() + 1, |ui, range| {
+                    for k in range {
+                        let r = ui.allocate(vec2(area.width(), row));
+                        if !r.intersect(ui.clip).is_positive() { continue; }
+                        let (id, name, on) = if k == 0 {
+                            ("", "Windows default", none)
+                        } else {
+                            let d = &all[n][k - 1];
+                            (d.id.as_str(), d.name.as_str(), d.id == now)
+                        };
+                        let at = vec2(r.min.x + 8.0, r.center().y);
+                        let mut list = Board { ctx: ui.ctx, layer, map, clip: ui.clip, seen, live, grab: &mut None, key: names[n] };
+                        let key = Id::new(("device", names[n], id));
+                        if list.chip_id(key, &crate::notify::cut(name, 25), at, 0.0, Some(on)).0 {
+                            hit = Some(id.to_string());
+                        }
+                    }
+                });
+            });
             if let Some(id) = hit {
                 self.device_set(shell, n, id);
             }

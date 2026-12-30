@@ -639,21 +639,28 @@ impl Pools {
         // The sheet takes the shape of what it shows.
         let films = c.guests.iter().filter(|g| g.film.is_some()).count();
         let alone = (!c.group).then(|| c.guests.first().and_then(|g| g.film).or(c.me)).flatten();
+        // Keep the expanded call below the window buttons, including after a drag.
+        let center = room.center();
+        let mut room = room;
+        let padding = if shell.side() { 60.0 } else { 24.0 };
+        if !shell.side() && (alone.is_some() || c.group || self.line.full) {
+            room.min.y += TOP - 12.0;
+        }
         let size = if self.line.full {
             room.size() - Vec2::splat(24.0)
         } else if let Some((_, (w, h))) = alone {
-            let most = Rect::from_min_size(Vec2::ZERO, vec2((room.width() - 40.0).min(820.0), (room.height() - 60.0).min(600.0)));
+            let most = Rect::from_min_size(Vec2::ZERO, vec2((room.width() - 40.0).min(820.0), (room.height() - padding).min(600.0)));
             let s = contain(w as f32 / h.max(1) as f32, most).size();
             vec2(s.x.max(330.0), s.y.max(300.0))
         } else if c.group && (films > 0 || c.me.is_some() || c.guests.len() > 2) {
-            vec2((room.width() - 40.0).min(600.0), (room.height() - 60.0).min(500.0))
+            vec2((room.width() - 40.0).min(600.0), (room.height() - padding).min(500.0))
         } else {
             vec2(if c.group { 400.0 } else { 330.0 }, 420.0f32.min(room.height() - 30.0))
         };
         let half = size * 0.5 + Vec2::splat(12.0);
         let inside = |p: Vec2| vec2(p.x.clamp(room.min.x + half.x, (room.max.x - half.x).max(room.min.x + half.x)), p.y.clamp(room.min.y + half.y, (room.max.y - half.y).max(room.min.y + half.y)));
-        let at = if self.line.full { room.center() } else { inside(room.center() + self.line.moved) };
-        self.line.moved = if self.line.full { self.line.moved } else { at - room.center() };
+        let at = if self.line.full { room.center() } else { inside(center + self.line.moved) };
+        self.line.moved = if self.line.full { self.line.moved } else { at - center };
         let target = Rect::from_center_size(at, size);
 
         let mut panel = std::mem::take(&mut self.line.panel);

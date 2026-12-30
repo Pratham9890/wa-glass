@@ -262,7 +262,7 @@ impl Pools {
             return;
         }
         let muted = !self.teller.rules.sound;
-        if b.chip("Mute all", 300.0, 46.0, 0.0, muted) {
+        if b.chip("Sound", 300.0, 46.0, 0.0, !muted) {
             self.tell_put(shell, 5, muted);
         }
         let sounds = &self.teller.sounds;
