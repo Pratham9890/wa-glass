@@ -24,7 +24,7 @@ pub mod manage;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -86,7 +86,7 @@ impl Link {
             by_phone: AtomicBool::new(false),
             closed: AtomicBool::new(false),
             leaving: AtomicBool::new(false),
-            waited: AtomicU32::new(0),
+            sync: Mutex::default(),
             older: Mutex::default(),
             faces: Mutex::default(),
             fetching: Mutex::default(),
@@ -267,6 +267,31 @@ pub fn preview(bytes: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
     (!jpeg.is_empty()).then_some((jpeg, width, height))
 }
 
+/// Only the latest initial-history timeout on a live connection may
+/// announce Online. A disconnect leaves the history unfinished for retry.
+#[derive(Default)]
+struct SyncClock {
+    connected: bool,
+    generation: u64,
+}
+
+impl SyncClock {
+    fn connection(&mut self, up: bool) {
+        self.connected = up;
+        self.generation += 1;
+    }
+
+    fn arm(&mut self) -> Option<u64> {
+        if !self.connected { return None; }
+        self.generation += 1;
+        Some(self.generation)
+    }
+
+    fn current(&self, ticket: u64) -> bool {
+        self.connected && self.generation == ticket
+    }
+}
+
 struct Inner {
     folder: PathBuf,
     store: Store,
@@ -283,8 +308,7 @@ struct Inner {
     closed: AtomicBool,
     /// Everything of this account goes, too.
     leaving: AtomicBool,
-    /// Counts up with every part of the history, to see when it is over.
-    waited: AtomicU32,
+    sync: Mutex<SyncClock>,
     /// Chats whose older messages were asked for.
     older: Mutex<HashSet<PersonId>>,
     /// Whose picture was asked for since the start.
@@ -629,6 +653,14 @@ async fn send_all(me: Arc<Inner>, old: Vec<Message>, out: UnboundedSender<Line>,
 
 impl Inner {
     fn say(&self, news: News) {
+        if matches!(news, News::Login(_)) {
+            // Serialize delivery with the fallback timer. A later offline,
+            // failed or logged-out state must always win.
+            let mut clock = self.sync.lock().unwrap();
+            clock.connection(false);
+            (self.tell)(news);
+            return;
+        }
         (self.tell)(news);
     }
 
@@ -1171,24 +1203,31 @@ impl Inner {
             }
             self.say(News::Me { phone: digits(&id).unwrap_or_default(), id, name: client.push_name() });
         }
-        if self.fresh.load(SeqCst) {
-            self.say(News::Login(Login::Syncing(0)));
-            self.over_after(Duration::from_secs(45));
-        } else {
-            self.say(News::Login(Login::Online));
-        }
+        self.sync_progress(0, Duration::from_secs(45), true);
         let (me, client) = (self.clone(), client.clone());
         threads().spawn(async move { me.look_around(&client).await });
     }
 
     /// The history says how far it is, but not always that it is over.
-    fn over_after(self: &Arc<Self>, pause: Duration) {
-        let count = self.waited.fetch_add(1, SeqCst) + 1;
-        let me = self.clone();
+    fn sync_progress(self: &Arc<Self>, progress: u32, pause: Duration, connected: bool) {
+        let mut clock = self.sync.lock().unwrap();
+        if connected {
+            clock.connection(true);
+            if !self.fresh.load(SeqCst) {
+                (self.tell)(News::Login(Login::Online));
+                return;
+            }
+        }
+        if !self.fresh.load(SeqCst) { return; }
+        let Some(ticket) = clock.arm() else { return };
+        (self.tell)(News::Login(Login::Syncing(progress)));
+        let weak = Arc::downgrade(self);
         threads().spawn(async move {
             tokio::time::sleep(pause).await;
-            if me.waited.load(SeqCst) == count && me.fresh.swap(false, SeqCst) {
-                me.say(News::Login(Login::Online));
+            let Some(me) = weak.upgrade() else { return };
+            let clock = me.sync.lock().unwrap();
+            if clock.current(ticket) && !me.closed.load(SeqCst) && me.fresh.swap(false, SeqCst) {
+                (me.tell)(News::Login(Login::Online));
             }
         });
     }
@@ -1476,10 +1515,8 @@ impl Inner {
         let _ = self.store.change_people(people);
         if h.sync_type() != ON_DEMAND {
             self.say(News::Everything);
-            if self.fresh.load(SeqCst) {
-                self.say(News::Login(Login::Syncing(h.progress().unwrap_or(0).min(100))));
-                self.over_after(Duration::from_secs(if h.progress().unwrap_or(0) >= 100 { 2 } else { 25 }));
-            }
+            let progress = h.progress().unwrap_or(0).min(100);
+            self.sync_progress(progress, Duration::from_secs(if progress == 100 { 2 } else { 25 }), false);
         }
     }
 
@@ -2296,6 +2333,23 @@ pub fn person_of(id: &str) -> Person {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_latest_live_sync_can_finish_login() {
+        let mut clock = SyncClock::default();
+        clock.connection(true);
+        let initial = clock.arm().unwrap();
+        let latest = clock.arm().unwrap();
+        assert!(!clock.current(initial));
+        assert!(clock.current(latest));
+        clock.connection(false);
+        assert!(clock.arm().is_none());
+        assert!(!clock.current(latest));
+        clock.connection(true);
+        assert!(!clock.current(latest));
+        let retry = clock.arm().unwrap();
+        assert!(clock.current(retry));
+    }
 
     #[test]
     fn ids_are_new_and_look_right() {

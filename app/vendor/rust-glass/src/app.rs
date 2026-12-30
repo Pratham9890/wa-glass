@@ -480,6 +480,23 @@ impl<A: App> Host<A> {
         }
         live.renderer.upload_atlas(&mut self.ctx.text);
 
+        // Windows may keep a full-size surface even when minimized. Still run
+        // updates on wake (calls, notifications, undo) and keep image IDs in
+        // sync, but don't acquire or present invisible frames. Initial setup
+        // draws once before showing the window. Restore triggers a fresh frame.
+        #[cfg(windows)]
+        if self.ctx.frame > 1 && (live.window.is_minimized() == Some(true) || live.window.is_visible() == Some(false)) {
+            self.was_animating = false;
+            let deadline = self.ctx.repaint_deadline().map(|at| self.start + Duration::from_secs_f64(at.max(0.0)));
+            self.wake_at = if self.ctx.wants_repaint() || grows {
+                let tick = now + Duration::from_millis(250);
+                Some(deadline.map_or(tick, |at| at.min(tick)))
+            } else {
+                deadline
+            };
+            return;
+        }
+
         use wgpu::CurrentSurfaceTexture as C;
         let frame = match live.surface.get_current_texture() {
             C::Success(t) => t,
