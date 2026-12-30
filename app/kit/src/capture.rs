@@ -16,7 +16,7 @@ use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SA
 use windows::Win32::Graphics::Dxgi::*;
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, HMONITOR, MONITORINFO, MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, GetWindowLongW, GetWindowRect, GWL_EXSTYLE, IsIconic, IsWindowVisible,
+    GetForegroundWindow, GetShellWindow, GetWindowLongW, GWL_STYLE, WS_CAPTION, GetWindowRect, GWL_EXSTYLE, IsIconic, IsWindowVisible,
     WS_EX_LAYERED, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
     SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
 };
@@ -84,7 +84,8 @@ impl Capture {
         }
         std::thread::spawn(move || {
             loop {
-                if paused.load(Ordering::Relaxed) || obscured(HWND(hwnd as _)) {
+                // Keep tracking fullscreen changes even with a frozen background.
+                if obscured(HWND(hwnd as _)) || paused.load(Ordering::Relaxed) {
                     std::thread::sleep(Duration::from_millis(100));
                     continue;
                 }
@@ -143,27 +144,51 @@ fn find_output(monitor: HMONITOR) -> Result<(IDXGIAdapter1, IDXGIOutput1, RECT)>
     Err(DXGI_ERROR_NOT_FOUND.into())
 }
 
+// The existing desktop capture thread samples the foreground window. There is
+// no polling timer on the UI thread and no enumeration of running programs.
+static AUTO: AtomicBool = AtomicBool::new(false);
+static FULLSCREEN: AtomicBool = AtomicBool::new(false);
+
+pub fn automatic_game_mode(on: bool) {
+    AUTO.store(on, Ordering::Relaxed);
+}
+
+pub fn gaming() -> bool {
+    AUTO.load(Ordering::Relaxed) && FULLSCREEN.load(Ordering::Relaxed)
+}
+
 // Only suspend the desktop feed. The connection, tray and call handlers
 // must still be able to wake the application.
 fn obscured(hwnd: HWND) -> bool {
     // SAFETY: Windows validates both handles. Failed queries keep capture on.
     unsafe {
-        if IsIconic(hwnd).as_bool() || !IsWindowVisible(hwnd).as_bool() {
-            return true;
+        let hidden = IsIconic(hwnd).as_bool() || !IsWindowVisible(hwnd).as_bool();
+        let overlay = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0;
+        // Keep the previous foreground app while typing in the overlay. The
+        // capture worker rechecks its bounds and visibility on each sample.
+        thread_local! { static PREVIOUS: std::cell::Cell<HWND> = const { std::cell::Cell::new(HWND(std::ptr::null_mut())) }; }
+        let mut front = GetForegroundWindow();
+        if front != hwnd {
+            PREVIOUS.set(front);
+        } else if overlay && AUTO.load(Ordering::Relaxed) {
+            front = PREVIOUS.get();
         }
-        let front = GetForegroundWindow();
-        if front == hwnd || front.0.is_null()
-            || GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0
+        if front == hwnd || front.0.is_null() || front == GetShellWindow()
             || GetWindowLongW(front, GWL_EXSTYLE) as u32 & (WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0) != 0
             || !IsWindowVisible(front).as_bool() || IsIconic(front).as_bool()
         {
-            return false;
+            FULLSCREEN.store(false, Ordering::Relaxed);
+            return hidden;
         }
         let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
         let mut r = RECT::default();
         let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-        GetMonitorInfoW(monitor, &mut info).as_bool() && GetWindowRect(front, &mut r).is_ok()
-            && covers(r, info.rcMonitor)
+        let covers_screen = GetMonitorInfoW(monitor, &mut info).as_bool() && GetWindowRect(front, &mut r).is_ok()
+            && covers(r, info.rcMonitor);
+        // Maximized windows can extend past the work area with taskbar auto-hide.
+        let full = covers_screen && GetWindowLongW(front, GWL_STYLE) as u32 & WS_CAPTION.0 != WS_CAPTION.0;
+        FULLSCREEN.store(full, Ordering::Relaxed);
+        hidden || (!overlay && covers_screen)
     }
 }
 
@@ -331,7 +356,7 @@ fn session(hwnd: HWND, inbox: &Mutex<Inbox>, paused: &AtomicBool, waker: Option<
             // Windows also reports a change each time this window draws. Look
             // less often while that is all there is.
             let changed = full.is_some() || !patches.is_empty();
-            wait = Duration::from_millis(if changed { 4 } else { 14 });
+            wait = Duration::from_millis(if gaming() { 64 } else if changed { 4 } else { 14 });
             if changed {
                 let mut i = inbox.lock().unwrap();
                 if first {
@@ -357,6 +382,18 @@ fn full_rect(w: u32, h: u32) -> RECT {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fullscreen_quiet_follows_the_setting_and_resets_on_exit() {
+        FULLSCREEN.store(true, Ordering::Relaxed);
+        automatic_game_mode(false);
+        assert!(!gaming());
+        automatic_game_mode(true);
+        assert!(gaming());
+        FULLSCREEN.store(false, Ordering::Relaxed);
+        assert!(!gaming());
+        automatic_game_mode(false);
+    }
 
     #[test]
     fn notch_limits_readback_and_expanding_refreshes_the_desktop() {

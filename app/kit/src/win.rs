@@ -26,6 +26,64 @@ pub(crate) fn testing() -> bool {
     TESTING.load(Ordering::Relaxed)
 }
 
+// The app owns one native window. Register on its UI thread so Windows
+// delivers only this combination, including while the window is hidden.
+const SHORTCUT_ID: usize = 0x4700;
+static SHORTCUT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+static SHORTCUT_WAKE: std::sync::OnceLock<rust_glass::context::Waker> = std::sync::OnceLock::new();
+
+unsafe extern "system" fn shortcut_proc(
+    h: HWND, msg: u32, w: windows::Win32::Foundation::WPARAM, l: windows::Win32::Foundation::LPARAM,
+    id: usize, _data: usize,
+) -> windows::Win32::Foundation::LRESULT {
+    // SAFETY: this subclass lives on the window thread and retains no pointer.
+    unsafe {
+        if msg == WM_HOTKEY && w.0 == id {
+            let restore = IsIconic(h).as_bool() || !IsWindowVisible(h).as_bool();
+            SHORTCUT.store(if restore { 2 } else { 1 }, Ordering::Release);
+            if restore { show(h.0 as isize); }
+            if let Some(waker) = SHORTCUT_WAKE.get() { waker.wake(); }
+            return windows::Win32::Foundation::LRESULT(0);
+        }
+        if msg == WM_NCDESTROY {
+            let _ = RemoveWindowSubclass(h, Some(shortcut_proc), id);
+        }
+        DefSubclassProc(h, msg, w, l)
+    }
+}
+
+/// True means the window was restored and the shortcut should always open.
+pub fn take_shortcut() -> Option<bool> {
+    match SHORTCUT.swap(0, Ordering::AcqRel) { 1 => Some(false), 2 => Some(true), _ => None }
+}
+
+/// Replace Ctrl+Alt+letter, retaining the previous binding on conflict.
+pub fn shortcut(h: isize, old: Option<char>, new: Option<char>, wake: Option<rust_glass::context::Waker>) -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, UnregisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT};
+    if testing() || old == new { return true; }
+    if let Some(w) = wake { let _ = SHORTCUT_WAKE.set(w); }
+    let hwnd = window(h);
+    // SAFETY: caller owns this window and runs on its message thread.
+    unsafe {
+        if let Some(key) = new {
+            let id = SHORTCUT_ID + key as usize;
+            if !key.is_ascii_uppercase() || RegisterHotKey(hwnd, id as i32, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, key as u32).is_err() {
+                return false;
+            }
+            if !SetWindowSubclass(hwnd, Some(shortcut_proc), id, 0).as_bool() {
+                let _ = UnregisterHotKey(hwnd, id as i32);
+                return false;
+            }
+        }
+        if let Some(key) = old {
+            let id = SHORTCUT_ID + key as usize;
+            let _ = UnregisterHotKey(hwnd, id as i32);
+            let _ = RemoveWindowSubclass(hwnd, Some(shortcut_proc), id);
+        }
+    }
+    true
+}
+
 /// Asks for a folder. It waits for the answer, so call it in a
 /// [`Job`](crate::jobs::Jobs), never in `frame`.
 pub fn choose_folder(h: isize, title: &str) -> Option<PathBuf> {
@@ -311,6 +369,34 @@ pub fn stretch(password: &str, salt: &[u8]) -> Option<[u8; 32]> {
 #[cfg(test)]
 mod tests {
     use super::dib;
+
+    #[test]
+    fn shortcut_conflict_keeps_previous_binding_and_off_releases_it() {
+        use windows::Win32::Foundation::{LPARAM, WPARAM};
+        use windows::Win32::UI::WindowsAndMessaging::*;
+        use windows::core::w;
+        // Only message windows, no simulated input to the user's desktop.
+        unsafe {
+            let make = || CreateWindowExW(Default::default(), w!("STATIC"), w!(""), Default::default(),
+                0, 0, 0, 0, HWND_MESSAGE, None, None, None).unwrap();
+            let (a, b) = (make(), make());
+            let bind = |h: windows::Win32::Foundation::HWND, old, new| super::shortcut(h.0 as isize, old, new, None);
+            let mut letters = ('A'..='Z').rev();
+            let first = letters.find(|&c| bind(a, None, Some(c))).unwrap();
+            let taken = letters.find(|&c| bind(b, None, Some(c))).unwrap();
+            assert!(!bind(a, Some(first), Some(taken)));
+            let press = || SendMessageW(a, WM_HOTKEY, WPARAM(super::SHORTCUT_ID + first as usize), LPARAM(0));
+            press();
+            assert!(super::take_shortcut().is_some());
+            assert!(bind(a, Some(first), None));
+            press();
+            assert_eq!(super::take_shortcut(), None);
+            assert!(bind(b, Some(taken), Some(first)));
+            assert!(bind(b, Some(first), None));
+            DestroyWindow(a).unwrap();
+            DestroyWindow(b).unwrap();
+        }
+    }
 
     #[test]
     fn reads_copied_pictures() {

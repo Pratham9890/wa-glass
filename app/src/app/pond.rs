@@ -635,6 +635,7 @@ impl Pools {
             self.pond.map = None;
             return;
         }
+        self.side.choosing_key = false;
         self.sheets.wrong.clear();
         self.sheets.taken.clear();
         self.lock.forget();

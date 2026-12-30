@@ -80,10 +80,13 @@ impl Teller {
 
 impl Pools {
     /// Once, when the window is there.
-    fn tray_ready(&mut self, ctx: &Context, shell: &Shell) {
-        if std::mem::replace(&mut self.teller.ready, true) || shell.testing || self.made_up {
+    fn tray_ready(&mut self, ctx: &Context, shell: &mut Shell) {
+        if std::mem::replace(&mut self.teller.ready, true) {
             return;
         }
+        let key = shell.settings.read::<char>("sidebar shortcut").unwrap_or('W');
+        self.bind_sidebar(ctx, shell, key.is_ascii_uppercase().then_some(key));
+        if shell.testing || self.made_up { return; }
         let icon = shell.folder.join("icon.png");
         std::thread::spawn(move || {
             let _ = std::fs::write(&icon, include_bytes!("../../art/icon.png"));

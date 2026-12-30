@@ -262,18 +262,25 @@ impl Pools {
             return;
         }
         let muted = !self.teller.rules.sound;
-        if b.chip("Sound", 300.0, 46.0, 0.0, !muted) {
+        if b.chip("Sound", 221.0, 46.0, 0.0, !muted) {
             self.tell_put(shell, 5, muted);
         }
         let sounds = &self.teller.sounds;
         let gaming = sounds.gaming();
-        if b.chip("Gaming mode", 410.0, 46.0, 0.0, gaming) {
+        if b.chip("Gaming mode", 306.0, 46.0, 0.0, gaming) {
             sounds.set_gaming(shell, !gaming);
+        }
+        let auto = shell.settings.read("auto gaming").unwrap_or(true);
+        if b.chip("Auto", 462.0, 46.0, 0.0, auto) {
+            shell.settings.set("auto gaming", !auto);
+            glass_kit::capture::automatic_game_mode(!shell.testing && !auto);
         }
         pond.say = if !self.teller.rules.sound {
             "Alerts and previews are muted. Call audio and media still play."
         } else if sounds.gaming() {
             "Gaming mode silences interactions. Notifications and previews still play."
+        } else if shell.settings.read("auto gaming").unwrap_or(true) {
+            "Auto silences interactions and slows background capture during fullscreen apps."
         } else {
             "Gaming mode silences interactions without muting notifications."
         }.into();
