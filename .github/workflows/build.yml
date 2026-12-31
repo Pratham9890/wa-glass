@@ -1,0 +1,57 @@
+name: Windows build
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Set up stable Rust
+        run: rustup update stable --no-self-update
+
+      - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
+        with:
+          workspaces: app
+
+      - name: Test the app and kit
+        run: cargo +stable test --locked --release --workspace --exclude rust-glass --lib --bins
+
+      - name: Build the Windows executable
+        run: cargo +stable build --locked --release --bin wa-glass
+
+      - name: Upload WA Glass
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: WA-Glass-Windows-x64
+          path: app/target/release/wa-glass.exe
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Check the interface with sample accounts
+        run: cargo +stable run --locked --release --bin wa-glass -- --shots pictures
+
+      - name: Upload sample screenshots and report
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: Sample-screenshots
+          path: app/pictures
+          if-no-files-found: ignore
+          retention-days: 3
