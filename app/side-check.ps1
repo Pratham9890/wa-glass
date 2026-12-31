@@ -22,7 +22,7 @@ $h, $aside, $minimized, $seen, $wrong = [IntPtr]::Zero, 0, 0, 0, @()
 $clock = [Diagnostics.Stopwatch]::StartNew()
 while (-not $p.HasExited -and $clock.Elapsed.TotalSeconds -lt 90) {
     Start-Sleep -Milliseconds 100
-    if ($h -eq [IntPtr]::Zero) { $h = [Win.Api]::FindWindowW($null, 'WA Glass'); continue }
+    if ($h -eq [IntPtr]::Zero) { $h = [Win.Api]::FindWindowW([NullString]::Value, 'WA Glass'); continue }
     $style = [Win.Api]::GetWindowLongW($h, -20)
     if (-not ($style -band $tool)) { continue }
     $aside++
