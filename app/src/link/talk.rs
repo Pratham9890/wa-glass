@@ -3,14 +3,18 @@
 
 use super::*;
 use crate::model::{CallDo, CallNews, Call, Dial, Ended, How, Sight, Wires};
+use crate::quality::{Asks, BITS, Numbers, Rate, Speed, USUAL};
 use tokio::select;
 use whatsapp_rust::voip::{CallEvent, CallHandle, CallLinkMedia, KeyframeUrgency, TimedVideoFrame, VideoFrame, VideoSource, VideoState};
 use whatsapp_rust::wacore::types::call::{CallAction, IncomingCall};
+use whatsapp_rust::wacore::voip_control::ssrc;
 
 /// So long it rings at the others.
 const RINGS: Duration = Duration::from_secs(60);
 /// Pictures have a clock that runs this fast.
 const CLOCK: f64 = 90_000.0;
+/// A packet with a piece of a picture is about this long.
+const PACKET: u32 = 1_100;
 
 #[derive(Default)]
 pub(super) struct Lines {
@@ -69,6 +73,25 @@ struct On {
     /// Your camera should be on.
     camera: bool,
     broken: Option<String>,
+    began: std::time::Instant,
+    /// The number your pictures travel under, to know them in a report.
+    mine: Option<u32>,
+    rate: Rate,
+    asks: Asks,
+    /// Several people get it: nothing is adapted to one of them.
+    many: bool,
+    seen: Seen,
+}
+
+/// What was counted the last time.
+#[derive(Default)]
+struct Seen {
+    at: f64,
+    speeds: [Speed; 2],
+    /// Repairs that were sent, in bytes, and packets that were sent again.
+    repairs: (u64, u32),
+    /// How much of theirs had come, and when it last grew.
+    theirs: (u32, Option<f64>),
 }
 
 impl Drop for On {
@@ -80,7 +103,55 @@ impl Drop for On {
 }
 
 impl On {
+    fn new(turn: u32, wires: Wires, eyes: async_channel::Sender<VideoFrame>, camera: bool) -> Self {
+        Self { turn, wires, lens: None, eyes, people: Vec::new(), camera, broken: None, began: std::time::Instant::now(), mine: None, rate: Rate::default(), asks: Asks::default(), many: false, seen: Seen::default() }
+    }
+    fn now(&self) -> f64 {
+        self.began.elapsed().as_secs_f64()
+    }
+
+    /// How your picture is sent from now on, and once a second what was
+    /// measured.
+    fn tune(&mut self, handle: &CallHandle) -> Option<Numbers> {
+        let now = self.now();
+        let aim = self.wires.aim.clone();
+        if self.many {
+            aim.set(BITS, USUAL);
+        }
+        if aim.stuck.swap(0, SeqCst) > 0 {
+            self.rate.dropped(now);
+        }
+        let mut told = None;
+        let long = now - self.seen.at;
+        if long >= 1.0 {
+            self.seen.at = now;
+            let stats = handle.media_stats();
+            // What the others say about yours, and what is missing of theirs:
+            // two different things. Of several people neither is known.
+            let got = stats.last_video_report_bytes_received;
+            if got != self.seen.theirs.0 {
+                self.seen.theirs = (got, Some(now));
+            }
+            let missing = self.seen.theirs.1.filter(|t| !self.many && now - t <= 5.0).map(|_| stats.last_video_report_fraction_lost as f32 / 256.0);
+            let arrives = self.rate.lost(now).filter(|_| !self.many);
+            let sending = self.seen.speeds[0].look(now, &aim.sent, arrives);
+            let receiving = self.seen.speeds[1].look(now, &aim.seen, missing);
+            let repairs = (stats.video_fec_bytes_sent, stats.video_retransmitted);
+            let extra = repairs.0.saturating_sub(self.seen.repairs.0) + (repairs.1.saturating_sub(self.seen.repairs.1) * PACKET) as u64;
+            self.seen.repairs = repairs;
+            self.rate.flows(sending.map_or(0.0, |s| s.bits), extra as f32 * 8.0 / long as f32);
+            told = Some(Numbers { sending, receiving: receiving.filter(|_| !self.many) });
+        }
+        if !self.many && self.camera {
+            let (bits, step) = self.rate.step(now, aim.hd.load(SeqCst) && !aim.slow.load(SeqCst));
+            aim.set(bits, step);
+        }
+        told
+    }
+
     fn lens(&mut self) -> Lens {
+        let now = self.now();
+        self.rate.begins(now);
         if let Some(l) = self.lens.take() {
             l.abort();
         }
@@ -183,20 +254,29 @@ impl Inner {
         }
         // Their pictures, with a name instead of an address.
         let (eyes, seen) = async_channel::bounded::<VideoFrame>(32);
-        let (me, c, out) = (self.clone(), client.clone(), wires.eyes.clone());
+        let (me, c, out, lost) = (self.clone(), client.clone(), wires.eyes.clone(), wires.lost.0.clone());
         threads().spawn(async move {
+            let mut gaps: HashSet<PersonId> = HashSet::new();
             while let Ok(f) = seen.recv().await {
                 let who = match &f.sender {
                     Some(j) => me.name(&c, j).await,
                     None => String::new(),
                 };
-                // If the window is too slow, a whole picture comes later.
-                if out.try_send(Sight { who, code: f.data, turn: f.orientation, at: f.timestamp as f64 / CLOCK }).is_err_and(|e| e.is_closed()) {
-                    return;
+                // If the window is too slow, a whole picture is asked for, and
+                // what comes before that one is known to be of no use.
+                let gap = gaps.remove(&who);
+                match out.try_send(Sight { who, code: f.data, turn: f.orientation, at: f.timestamp as f64 / CLOCK, gap }) {
+                    Ok(()) => {}
+                    Err(async_channel::TrySendError::Full(s)) => {
+                        gaps.insert(s.who);
+                        let _ = lost.try_send(());
+                    }
+                    Err(async_channel::TrySendError::Closed(_)) => return,
                 }
             }
         });
-        let mut on = On { turn, wires, lens: None, eyes, people: Vec::new(), camera: video, broken: None };
+        let lost = wires.lost.1.clone();
+        let mut on = On::new(turn, wires, eyes, video);
         let answer = matches!(to, Dial::Answer(_));
         let offer = if let Dial::Answer(id) = &to { self.lines.lock().unwrap().offers.remove(id) } else { None };
         if let Dial::Answer(id) = &to {
@@ -235,6 +315,8 @@ impl Inner {
         let note = |long: u32, ended: Ended| self.call(Call { id: id.clone(), who: who.clone(), own: !answer, video, group, time: since, long, ended }, true);
         note(0, if answer { Ended::Talked } else { Ended::Refused });
 
+        on.many = group;
+        on.mine = client.lid().map(|l| ssrc::derive_video_participant_ssrc(&id, &ssrc::format_e2e_srtp_participant_id(&l.to_string())));
         for d in later {
             self.in_call(&client, &handle, &mut on, d).await;
         }
@@ -263,12 +345,21 @@ impl Inner {
                     }
                     Some(d) => self.in_call(&client, &handle, &mut on, d).await,
                 },
+                // One that can't be seen asks again with every picture, so what
+                // is not asked for now is asked for with the next.
+                Ok(()) = lost.recv() => {
+                    let now = on.now();
+                    if on.asks.now(now) {
+                        handle.request_peer_keyframe(KeyframeUrgency::Immediate);
+                    }
+                }
                 _ = tick.tick() => {
                     if handle.group_state().is_some() {
+                        on.many = true;
                         self.who_is_there(&client, &handle, &mut on).await;
                     }
-                    if on.wires.lost.swap(false, SeqCst) {
-                        handle.request_peer_keyframe(KeyframeUrgency::Immediate);
+                    if let Some(n) = on.tune(&handle) {
+                        self.say(News::OnCall { turn, what: CallNews::Numbers(n) });
                     }
                     let there = handle.media_connected() || on.people.iter().any(|p| p.1);
                     if there && talked.is_none() {
@@ -373,6 +464,20 @@ impl Inner {
         let say = |what| self.say(News::OnCall { turn, what });
         match e {
             CallEvent::VideoKeyframeNeeded => on.wires.whole.store(true, SeqCst),
+            // The other one tells how your picture arrives. Reports about your
+            // voice come the same way and are left out.
+            CallEvent::RtcpReceived { reports_video: true, report_blocks, .. } if !on.many => {
+                let now = on.now();
+                if let Some(b) = report_blocks.iter().rfind(|b| Some(b.ssrc) == on.mine) {
+                    on.rate.report(now, b.fraction_lost, b.extended_highest_sequence);
+                }
+            }
+            // It didn't get out of this PC. The library asks for a whole
+            // picture itself.
+            CallEvent::OutboundMediaDropped { video_access_units: 1.., .. } if on.camera && !on.many => {
+                let now = on.now();
+                on.rate.dropped(now);
+            }
             CallEvent::GroupUpdated(_) => self.who_is_there(client, handle, on).await,
             CallEvent::WaitingRoomUpdated(w) => {
                 let mut who = Vec::new();

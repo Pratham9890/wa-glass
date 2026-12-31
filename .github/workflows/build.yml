@@ -47,6 +47,15 @@ jobs:
       - name: Check the interface with sample accounts
         run: cargo +stable run --locked --release --bin wa-glass -- --shots pictures
 
+      - name: Check calls and the settings with sample accounts
+        run: |
+          $env:SHOTS_ONLY = 'ninth'
+          cargo +stable run --locked --release --bin wa-glass -- --shots pictures/calls
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:SHOTS_ONLY = 'thirteenth'
+          cargo +stable run --locked --release --bin wa-glass -- --shots pictures/settings
+          exit $LASTEXITCODE
+
       - name: Upload sample screenshots and report
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6

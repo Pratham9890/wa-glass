@@ -246,6 +246,22 @@ impl Pools {
                 shell.settings.set("call notch", if what == Notch::Click { "click" } else { "point" });
             }
         }
+        // How good a call with pictures is, from the right.
+        let mut x = b.at(652.0, 335.0).x;
+        for (n, name) in ["Video details", "HD video"].into_iter().enumerate() {
+            let on = if n == 0 { self.line.details } else { self.line.hd };
+            let (hit, wide) = b.chip_at(name, vec2(x, at.y), 1.0, Some(on));
+            x -= wide + b.px(14.0);
+            if hit && n == 0 {
+                self.line.details = !on;
+                shell.settings.set("call details", !on);
+                pond.say = if on { "Hidden".into() } else { "Video calls show size, speed and loss".into() };
+            } else if hit {
+                self.line.hd = !on;
+                shell.settings.set("call hd", !on);
+                pond.say = if on { "Usual size, from the next time your camera goes on".into() } else { "Up to 1280 × 720 with one person if the connection allows it, from the next time your camera goes on".into() };
+            }
+        }
         false
     }
 

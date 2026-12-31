@@ -15,14 +15,10 @@ use glass_kit::live::{self, Camera, Coder, Seer};
 use glass_kit::sound::{Mic, Sound, Speaker};
 
 use crate::model::{PersonId, Sight, VOICE, Wires};
+use crate::quality::{Aim, Chain, HD, Next, PICTURES, Pace, STEPS, USUAL, fair, size};
 
 /// Samples a second in a call.
 const RATE: u32 = 16_000;
-/// Your picture is at most so large, and there are so many of them a second.
-const WIDE: u32 = 960;
-const HIGH: u32 = 720;
-const PICTURES: u32 = 20;
-const BITS: u32 = 1_100_000;
 /// So many samples wait before the first is heard, and never more than that.
 const AHEAD: usize = VOICE * 2;
 const MOST: usize = VOICE * 7;
@@ -45,9 +41,12 @@ pub struct Gear {
     _speaker: Speaker,
     camera: Option<Camera>,
     /// Where the pictures of the camera go to be coded.
-    code: Option<SyncSender<Picture>>,
+    code: Option<SyncSender<Shot>>,
     out: async_channel::Sender<(Vec<u8>, f64)>,
     whole: Arc<AtomicBool>,
+    aim: Arc<Aim>,
+    /// The clock of your pictures. It goes on when the camera changes.
+    start: Instant,
     tell: Tell<()>,
 }
 
@@ -108,62 +107,116 @@ impl Ear {
     }
 }
 
-/// How large your picture is sent: like the camera, at most this large, both
-/// sides a multiple of 16.
-fn size(w: u32, h: u32) -> (u32, u32) {
-    let k = (WIDE as f32 / w as f32).min(HIGH as f32 / h as f32).min(1.0);
-    let f = |v: u32| (((v as f32 * k) / 16.0).round() as u32 * 16).max(64);
-    (f(w), f(h))
+/// A picture of the camera, and when it was taken.
+struct Shot {
+    picture: Picture,
+    at: f64,
 }
 
 /// Makes H.264 out of the pictures until nobody sends any more.
-fn code(from: Receiver<Picture>, out: &async_channel::Sender<(Vec<u8>, f64)>, whole: &AtomicBool, shared: &Shared) {
-    let (mut coder, mut last): (Option<Coder>, f64) = (None, -1.0);
-    let start = Instant::now();
+fn code(from: Receiver<Shot>, out: &async_channel::Sender<(Vec<u8>, f64)>, whole: &AtomicBool, aim: &Aim, shared: &Shared) {
     let gap = 1.0 / PICTURES as f64;
-    for p in from {
-        let at = start.elapsed().as_secs_f64();
-        if at - last < gap * 0.8 {
+    let mut coder: Option<Coder> = None;
+    let mut chain = Chain::default();
+    // The bits it was told and since when it is there, a size it could not do,
+    // and whether it takes no other number of bits.
+    let (mut told, mut born, mut refused, mut fixed) = (0, 0.0, None, false);
+    // How long one picture takes.
+    let (mut takes, mut count) = (0.0f64, 0);
+    for Shot { picture, at } in from {
+        let next = chain.next(at, whole.load(SeqCst));
+        if next == Next::Skip {
             continue;
         }
-        let to = size(p.width, p.height);
-        let p = live::fill(&p, to.0, to.1, false);
-        if coder.as_ref().is_none_or(|c| c.size() != to) {
-            coder = match Coder::new(to.0, to.1, PICTURES, BITS) {
-                Ok(c) => Some(c),
+        let begun = Instant::now();
+        let (bits, step) = aim.get();
+        let to = size(picture.width, picture.height, step);
+        let other = refused != Some(to) && coder.as_ref().is_none_or(|c| c.size() != to);
+        let bits = fair(bits, to);
+        // A new one costs a whole picture, so not for every small change.
+        let late = fixed && bits.abs_diff(told) * 4 >= told && at - born >= 5.0;
+        if other || late || coder.is_none() {
+            born = at;
+            match Coder::new(to.0, to.1, PICTURES, bits) {
+                Ok(c) => (coder, told, fixed, takes, count) = (Some(c), bits, false, 0.0, 0),
+                // What worked goes on.
+                Err(_) if coder.is_some() || step > USUAL => {
+                    refused = Some(to);
+                    aim.slow.store(true, SeqCst);
+                }
                 Err(e) => {
                     *shared.problem.lock().unwrap() = Some(e);
                     return;
                 }
-            };
+            }
         }
-        let c = coder.as_mut().expect("just made");
-        if whole.swap(false, SeqCst) {
+        let Some(c) = coder.as_mut() else { continue };
+        if !fixed && bits.abs_diff(told) * 20 >= told {
+            match c.bits(bits) {
+                Ok(()) => told = bits,
+                Err(_) => fixed = true,
+            }
+        }
+        if next == Next::Whole {
             c.whole();
         }
-        match c.code(&p, at, gap) {
-            // If the line is full, all that follows needs a whole picture.
+        let to = c.size();
+        // One that has the right size already is taken as it is.
+        let p = if (picture.width, picture.height) == to { picture } else { live::fill(&picture, to.0, to.1, false) };
+        match c.code(&p, at - born, gap) {
             Ok(bytes) if !bytes.is_empty() => {
-                if out.try_send((bytes, at)).is_err() {
-                    whole.store(true, SeqCst);
+                let all = live::parts(&bytes).iter().any(|p| p.0 == 5);
+                let len = bytes.len();
+                if !chain.fits(all) {
+                    // It did not listen, the next one is asked again.
+                } else if out.try_send((bytes, at)).is_ok() {
+                    chain.went(at, all);
+                    if all {
+                        // Whoever asked meanwhile has it now.
+                        whole.store(false, SeqCst);
+                    }
+                    aim.sent.bytes(len);
+                    aim.sent.picture(to.0, to.1);
+                } else {
+                    // The line is full: nothing that builds on this one helps.
+                    chain.lost();
+                    aim.stuck.fetch_add(1, SeqCst);
                 }
             }
             Ok(_) => {}
-            Err(_) => coder = None,
+            Err(_) => {
+                chain.lost();
+                coder = None;
+                if step > USUAL {
+                    aim.slow.store(true, SeqCst);
+                }
+            }
         }
-        last = at;
+        takes += (begun.elapsed().as_secs_f64() - takes) * 0.1;
+        count += 1;
+        // A PC that is busy with it all the time sends fewer pictures, not
+        // better ones.
+        if step > USUAL && count > 40 && takes > gap * 0.8 {
+            aim.slow.store(true, SeqCst);
+        }
     }
 }
 
 /// Makes pictures out of the H.264 of one person.
-fn see(who: PersonId, from: Receiver<Sight>, lost: &AtomicBool, shared: &Shared, tell: &Tell<()>) {
+fn see(who: PersonId, from: Receiver<Sight>, lost: &async_channel::Sender<()>, aim: &Aim, shared: &Shared, tell: &Tell<()>) {
+    // Said once is enough until it was heard.
+    let ask = || {
+        let _ = lost.try_send(());
+    };
     let mut seer: Option<Seer> = None;
     // Nothing can be seen before the first whole picture.
     let mut ready = false;
     for s in from {
+        // What follows a gap builds on something that never came.
+        ready &= !s.gap;
         ready |= live::parts(&s.code).iter().any(|p| p.0 == 5);
         if !ready {
-            lost.store(true, SeqCst);
+            ask();
             continue;
         }
         if seer.is_none() {
@@ -172,31 +225,41 @@ fn see(who: PersonId, from: Receiver<Sight>, lost: &AtomicBool, shared: &Shared,
         match seer.as_mut().map(|e| e.see(&s.code, s.at)) {
             Some(Ok(all)) => {
                 if let Some(p) = all.into_iter().next_back() {
+                    if who.is_empty() {
+                        aim.seen.picture(p.width, p.height);
+                    }
                     shared.seen.lock().unwrap().insert(who.clone(), live::turned(p, s.turn));
                     tell.send(());
                 }
             }
             _ => {
                 (seer, ready) = (None, false);
-                lost.store(true, SeqCst);
+                ask();
             }
         }
     }
 }
 
 /// Gives the pictures of everybody to a thread for each of them.
-fn share_out(from: async_channel::Receiver<Sight>, lost: Arc<AtomicBool>, shared: Arc<Shared>, tell: Tell<()>) {
-    let mut all: HashMap<PersonId, SyncSender<Sight>> = HashMap::new();
-    while let Ok(s) = from.recv_blocking() {
-        let to = all.entry(s.who.clone()).or_insert_with(|| {
+fn share_out(from: async_channel::Receiver<Sight>, lost: async_channel::Sender<()>, aim: Arc<Aim>, shared: Arc<Shared>, tell: Tell<()>) {
+    // With each of them whether one of theirs did not fit.
+    let mut all: HashMap<PersonId, (SyncSender<Sight>, bool)> = HashMap::new();
+    while let Ok(mut s) = from.recv_blocking() {
+        // In a call with one person nobody has a name.
+        if s.who.is_empty() {
+            aim.seen.bytes(s.code.len());
+        }
+        let (to, gap) = all.entry(s.who.clone()).or_insert_with(|| {
             let (to, from) = sync_channel(24);
-            let (who, lost, shared, tell) = (s.who.clone(), lost.clone(), shared.clone(), tell.clone());
-            std::thread::spawn(move || see(who, from, &lost, &shared, &tell));
-            to
+            let (who, lost, aim, shared, tell) = (s.who.clone(), lost.clone(), aim.clone(), shared.clone(), tell.clone());
+            std::thread::spawn(move || see(who, from, &lost, &aim, &shared, &tell));
+            (to, false)
         });
         // One that can't keep up starts again at a whole picture.
-        if to.try_send(s).is_err() {
-            lost.store(true, SeqCst);
+        s.gap |= *gap;
+        *gap = to.try_send(s).is_err();
+        if *gap {
+            let _ = lost.try_send(());
         }
     }
 }
@@ -210,7 +273,7 @@ impl Gear {
         let (ear_in, heard) = bounded::<Vec<i16>>(32);
         let (out, camera_out) = bounded(6);
         let (eyes, sights) = bounded(64);
-        let (whole, lost) = (Arc::new(AtomicBool::new(true)), Arc::new(AtomicBool::new(false)));
+        let (whole, lost, aim) = (Arc::new(AtomicBool::new(true)), bounded(1), Arc::new(Aim::default()));
 
         let (s, fails, mut pieces) = (shared.clone(), shared.clone(), Pieces::default());
         let mic = Mic::start(
@@ -242,33 +305,40 @@ impl Gear {
             },
             move |e| *fails.problem.lock().unwrap() = Some(e),
         );
-        let (l, s, t) = (lost.clone(), shared.clone(), tell.clone());
-        std::thread::spawn(move || share_out(sights, l, s, t));
-        let wires = Wires { mic: mic_out, ear: ear_in, camera: camera_out, eyes, whole: whole.clone(), lost };
-        (Self { shared, _mic: mic, _speaker: speaker, camera: None, code: None, out, whole, tell }, wires)
+        let (l, a, s, t) = (lost.0.clone(), aim.clone(), shared.clone(), tell.clone());
+        std::thread::spawn(move || share_out(sights, l, a, s, t));
+        let wires = Wires { mic: mic_out, ear: ear_in, camera: camera_out, eyes, whole: whole.clone(), lost, aim: aim.clone() };
+        (Self { shared, _mic: mic, _speaker: speaker, camera: None, code: None, out, whole, aim, start: Instant::now(), tell }, wires)
     }
 
     pub fn mute(&self, on: bool) {
         self.shared.muted.store(on, SeqCst);
     }
 
-    /// Turns the camera with this name on, or whichever is on off.
-    pub fn camera(&mut self, id: Option<&str>) {
+    /// Turns the camera with this name on, or whichever is on off. `hd`: the
+    /// picture may get larger than usual, if everything else allows it.
+    pub fn camera(&mut self, id: Option<&str>, hd: bool) {
         (self.camera, self.code) = (None, None);
         *self.shared.me.lock().unwrap() = None;
         let Some(id) = id else { return };
         let (to, from) = sync_channel(1);
-        let (out, whole, s) = (self.out.clone(), self.whole.clone(), self.shared.clone());
-        std::thread::spawn(move || code(from, &out, &whole, &s));
+        self.aim.hd.store(hd, SeqCst);
+        let (out, whole, aim, s) = (self.out.clone(), self.whole.clone(), self.aim.clone(), self.shared.clone());
+        std::thread::spawn(move || code(from, &out, &whole, &aim, &s));
+        let (start, mut pace) = (self.start, Pace::default());
         let (s, fails, tell, send) = (self.shared.clone(), self.shared.clone(), self.tell.clone(), to.clone());
         self.camera = Some(Camera::start(
             id,
-            WIDE,
+            STEPS[if hd { HD } else { USUAL }].0,
             move |p| {
+                // Its time is when it came, not when somebody gets to it.
+                let at = start.elapsed().as_secs_f64();
                 *s.me.lock().unwrap() = Some(live::fit(&p, 480, 480 * p.height / p.width.max(1), true));
                 tell.send(());
                 // One that is still being coded is left out.
-                let _ = send.try_send(p);
+                if pace.takes(at) {
+                    let _ = send.try_send(Shot { picture: p, at });
+                }
             },
             move |e| *fails.problem.lock().unwrap() = Some(e),
         ));
@@ -317,6 +387,7 @@ pub fn bell(calls_you: bool) -> Sound {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::quality::BITS;
 
     #[test]
     fn a_voice_is_cut_and_silence_stays_silence() {
@@ -351,12 +422,9 @@ mod tests {
     }
 
     #[test]
-    fn loudness_and_sizes() {
+    fn loudness() {
         assert_eq!(loud(&[0; 100]), 0.0);
         assert!(loud(&[12_000; 100]) > 0.9 && (0.05..0.7).contains(&loud(&[600; 100])));
-        assert_eq!(size(1920, 1080), (960, 544));
-        assert_eq!(size(640, 480), (640, 480));
-        assert_eq!(size(1080, 1920), (400, 720));
     }
 
     /// Your pictures through the whole way and back, without any device.
@@ -364,20 +432,19 @@ mod tests {
     fn pictures_go_out_and_come_back() {
         let shared = Arc::new(Shared::default());
         let (out, camera) = bounded(64);
-        let (whole, lost) = (AtomicBool::new(true), Arc::new(AtomicBool::new(false)));
+        let (whole, aim, lost) = (AtomicBool::new(true), Arc::new(Aim::default()), bounded(1));
         let (to, from) = sync_channel(1);
-        let s = shared.clone();
-        let coding = std::thread::spawn(move || code(from, &out, &whole, &s));
+        let (s, a) = (shared.clone(), aim.clone());
+        let coding = std::thread::spawn(move || code(from, &out, &whole, &a, &s));
         for n in 0..14 {
-            to.send(super::super::round::made_face(n as f32 * 0.05, 320)).unwrap();
-            std::thread::sleep(std::time::Duration::from_millis(50));
+            to.send(shot(n, 320)).unwrap();
         }
         drop(to);
         coding.join().unwrap();
         let (eyes, sights) = bounded(64);
         let (tell, _heard) = Tell::alone();
-        let (l, s) = (lost.clone(), shared.clone());
-        let looks = std::thread::spawn(move || share_out(sights, l, s, tell));
+        let (l, a, s) = (lost.0.clone(), aim.clone(), shared.clone());
+        let looks = std::thread::spawn(move || share_out(sights, l, a, s, tell));
         // Somebody who joins in the middle asks for a whole picture first.
         let mut all = Vec::new();
         while let Ok(p) = camera.try_recv() {
@@ -386,7 +453,7 @@ mod tests {
         assert!(all.len() > 6, "{}", all.len());
         for (who, from) in [("a", 0), ("late", 2)] {
             for (code, at) in &all[from..] {
-                eyes.send_blocking(Sight { who: who.into(), code: code.clone(), turn: 1, at: *at }).unwrap();
+                eyes.send_blocking(Sight { who: who.into(), code: code.clone(), turn: 1, at: *at, gap: false }).unwrap();
             }
         }
         drop(eyes);
@@ -394,7 +461,107 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(700));
         let seen = shared.seen.lock().unwrap();
         assert_eq!((seen["a"].width, seen["a"].height), (320, 320));
-        assert!(!seen.contains_key("late") && lost.load(SeqCst));
+        assert!(!seen.contains_key("late") && lost.1.try_recv().is_ok());
+    }
+
+    fn shot(n: u32, side: u32) -> Shot {
+        Shot { picture: super::super::round::made_face(n as f32 * 0.05, side), at: n as f64 * 0.05 }
+    }
+    fn whole_one(code: &[u8]) -> bool {
+        live::parts(code).iter().any(|p| p.0 == 5)
+    }
+
+    /// The line is full for a while: what builds on a lost picture is not sent.
+    #[test]
+    fn a_full_line_goes_on_with_a_whole_picture() {
+        let (shared, aim, whole) = (Shared::default(), Aim::default(), AtomicBool::new(true));
+        let (out, camera) = bounded(3);
+        // Without room between them: it takes the next only when it is ready.
+        let (to, from) = sync_channel(0);
+        std::thread::scope(|s| {
+            let coding = s.spawn(|| code(from, &out, &whole, &aim, &shared));
+            let mut all = Vec::new();
+            for n in 0..30 {
+                // Nobody takes anything until the tenth.
+                if n >= 10 {
+                    while let Ok(p) = camera.try_recv() {
+                        all.push(p);
+                    }
+                }
+                to.send(shot(n, 160)).unwrap();
+            }
+            drop(to);
+            coding.join().unwrap();
+            while let Ok(p) = camera.try_recv() {
+                all.push(p);
+            }
+            // Three went out, the fourth found no room.
+            let gap = all.windows(2).position(|w| w[1].1 - w[0].1 > 0.051).expect("a gap");
+            assert_eq!(gap, 2);
+            assert!(whole_one(&all[gap + 1].0), "nothing can be seen after the gap");
+            assert!(all.iter().skip(1).filter(|p| whole_one(&p.0)).count() <= 2, "whole ones are rare");
+            assert!(aim.stuck.load(SeqCst) >= 1);
+        });
+    }
+
+    /// Another size and other bits while it runs, seen by the other side.
+    #[test]
+    fn the_size_changes_in_between() {
+        let (shared, aim, whole) = (Shared::default(), Aim::default(), AtomicBool::new(true));
+        let (out, camera) = bounded(200);
+        let (to, from) = sync_channel(0);
+        std::thread::scope(|s| {
+            s.spawn(|| code(from, &out, &whole, &aim, &shared));
+            for n in 0..30 {
+                // What is waiting there was still coded as before.
+                match n {
+                    10 => aim.set(300_000, 1),
+                    20 => aim.set(BITS, USUAL),
+                    _ => {}
+                }
+                to.send(shot(n, 720)).unwrap();
+            }
+            drop(to);
+        });
+        let mut seer = Seer::new().unwrap();
+        let (mut sizes, mut last) = (Vec::new(), -1.0);
+        while let Ok((code, at)) = camera.try_recv() {
+            assert!(at > last, "time goes on");
+            last = at;
+            for p in seer.see(&code, at).unwrap() {
+                if sizes.last() != Some(&(p.width, p.height)) {
+                    assert!(whole_one(&code), "a new size begins with a whole picture");
+                    sizes.push((p.width, p.height));
+                }
+            }
+        }
+        assert_eq!(sizes, [(720, 720), (480, 480), (720, 720)]);
+        assert!(shared.problem.lock().unwrap().is_none() && !aim.slow.load(SeqCst));
+    }
+
+    /// One picture got lost on the way through this PC.
+    #[test]
+    fn after_a_gap_nothing_is_shown_until_a_whole_picture() {
+        let mut c = Coder::new(160, 160, PICTURES, 300_000).unwrap();
+        let mut all = Vec::new();
+        for n in 0..12 {
+            if n == 8 {
+                c.whole();
+            }
+            all.push(c.code(&shot(n, 160).picture, n as f64 * 0.05, 0.05).unwrap());
+        }
+        let (lost, asked) = bounded(1);
+        let (shared, aim) = (Shared::default(), Aim::default());
+        let (tell, heard) = Tell::alone();
+        let (to, from) = sync_channel(24);
+        for (n, code) in all.into_iter().enumerate().filter(|(n, _)| *n != 4) {
+            to.send(Sight { who: String::new(), code, turn: 0, at: n as f64 * 0.05, gap: n == 5 }).unwrap();
+        }
+        drop(to);
+        see(String::new(), from, &lost, &aim, &shared, &tell);
+        // 0 to 3 and 8 to 11. It asked, and only one word waits.
+        assert_eq!(heard.try_iter().count(), 8);
+        assert!(asked.try_recv().is_ok() && asked.try_recv().is_err());
     }
 
     #[test]

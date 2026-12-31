@@ -9,6 +9,7 @@ mod link;
 mod model;
 #[allow(dead_code)]
 mod notify;
+mod quality;
 mod shots;
 #[allow(dead_code)]
 mod store;
