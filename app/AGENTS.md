@@ -62,7 +62,7 @@ If plain `cargo` doesn't work: `& "$env:LOCALAPPDATA\glass-tools\cargo.ps1" buil
 
 - `shots.ps1`: all pictures in two sizes, every part at the same time. This is the full run: `--shots` alone takes only
   the first part.
-- `SHOTS_ONLY=second` to `fourteenth`, `side` or `calls`, with `--shots`: only those scenes. In side mode grey is where the desktop shows.
+- `SHOTS_ONLY=second` to `fourteenth`, `side`, `notch` or `calls`, with `--shots`: only those scenes. In side mode grey is where the desktop shows.
 - `cargo build --profile quick`: builds faster, for looking at pictures. The exe is in `target\quick\`.
 - `--check file.txt --aside --stand-in` measures side mode, also while the screen is off.
 - `--made-up` starts with made-up people and no connection, with `--call` in a call. `--check file.txt --play --full` measures the speed.

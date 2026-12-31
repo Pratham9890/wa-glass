@@ -1759,40 +1759,6 @@ fn side(s: &mut Shots<Pools>) -> Result<(), String> {
         s.rest();
         expect(s.app().shown.open == floating, "shortcut preserves floating chats")?;
     }
-    // Minimized it goes into the notch, and everything comes back as it was.
-    expect(s.app().teller.off_taskbar && s.app().teller.tray, "side mode is beside the clock, not in the taskbar")?;
-    let places = |s: &mut Shots<Pools>| -> Vec<Rect> { floating.iter().map(|k| s.app().flow.blobs[*k].card()).collect() };
-    let before = places(s);
-    s.ctx().put_down = true;
-    s.film_with("the strip goes into the notch", 12, 3)?;
-    s.rest();
-    expect(s.app().side.down && !s.app().side.open, "minimized it is only the notch")?;
-    expect(s.find("Open WA Glass").is_some() && s.find("Message Dad").is_none() && s.find("Collapse").is_none(), "nothing else is there")?;
-    expect(!s.ctx().host_commands.iter().any(|c| matches!(c, glass_kit::prelude::HostCommand::Minimize)), "the real window stays")?;
-    s.save("minimized into the notch")?;
-    // As small as Windows makes a minimized window, which ended the app once.
-    for size in [vec2(160.0, 26.0), vec2(1.0, 1.0)] {
-        s.resize(size.x, size.y);
-        s.with(|a, ctx, _| {
-            // Has everything laid out anew.
-            a.close(3);
-            ctx.request_repaint();
-        });
-        s.rest();
-    }
-    s.resize(screen.width(), screen.height());
-    s.rest();
-    s.press_on("Open WA Glass")?;
-    s.rest();
-    expect(!s.app().side.down && s.app().side.open && s.app().shown.open == floating, "the chats are back")?;
-    expect(places(s).iter().zip(&before).all(|(a, b)| (a.min - b.min).length() < 1.0 && (a.max - b.max).length() < 1.0), "they are where they were")?;
-    s.save("out of the notch again")?;
-    // The same without minimizing first.
-    s.resize(160.0, 26.0);
-    s.rest();
-    s.resize(screen.width(), screen.height());
-    s.rest();
-    expect(s.app().shown.open == floating, "a tiny screen closes nothing")?;
     // What people posted, and the calls, are sheets here.
     open(s, crate::app::sheets::Page::Updates);
     s.save("status in the strip")?;
@@ -1866,15 +1832,6 @@ fn side(s: &mut Shots<Pools>) -> Result<(), String> {
     s.click_on("Dad")?;
     expect(s.app().side.tucked.is_empty() && s.app().shown.open.contains(&2), "a click opens it")?;
     s.save("out again")?;
-    // What comes while it is minimized was not read.
-    s.ctx().put_down = true;
-    s.rest();
-    s.with(|a, ctx, _| a.receive(ctx, 2, "Are you there?"));
-    s.rest();
-    expect(s.app().chats[2].row.unread == 1, "nobody read it behind the notch")?;
-    s.with(|a, ctx, shell| a.sidebar_shortcut(ctx, shell, false));
-    s.rest();
-    expect(s.app().chats[2].row.unread == 0 && s.app().shown.open.contains(&2), "it is read once it is seen")?;
 
     // A photo beside its chat.
     if s.find("Message Maya").is_none() && s.find("Reply to Maya").is_none() {
@@ -1926,7 +1883,6 @@ fn side(s: &mut Shots<Pools>) -> Result<(), String> {
     s.film_with("back to the window", 16, 3)?;
     s.save("a window again")?;
     expect(!s.shell().side_there(), "it is a window")?;
-    expect(!s.app().teller.off_taskbar && !s.app().teller.tray, "a window is in the taskbar")?;
     s.click_on("Chats")?;
     Ok(())
 }
@@ -1938,6 +1894,101 @@ fn later(s: &mut Shots<Pools>, seconds: f32) {
     for _ in 0..(seconds * 60.0) as usize {
         s.step(&[]);
     }
+}
+
+/// Side mode while it is minimized: only the notch is left, and everything
+/// comes back as it was. Short, so it also runs without a graphics card.
+fn notch(s: &mut Shots<Pools>) -> Result<(), String> {
+    use glass_kit::prelude::HostCommand;
+    let minimized = |s: &mut Shots<Pools>| s.ctx().host_commands.iter().any(|c| matches!(c, HostCommand::Minimize));
+    let screen = s.ctx().screen;
+    s.ctx().theme.reduce_motion = true;
+    s.press_on("Move to the side of the screen")?;
+    s.rest();
+    s.press_on("Open WA Glass")?;
+    s.rest();
+    expect(s.app().teller.off_taskbar && s.app().teller.tray, "side mode is beside the clock, not in the taskbar")?;
+    for name in ["Maya", "Dad"] {
+        s.press_on(name)?;
+        s.rest();
+    }
+    // Not where it would go by itself.
+    let from = s.find("Dad").ok_or("no Dad")?.center();
+    s.hold(from, from + vec2(-9.0, 7.0));
+    s.let_go();
+    s.rest();
+    let floating = s.app().shown.open.clone();
+    let joined = s.app().side.joined.clone();
+    let places = |s: &mut Shots<Pools>| -> Vec<Rect> { floating.iter().map(|k| s.app().flow.blobs[*k].card()).collect() };
+    let same = |a: Vec<Rect>, b: &[Rect]| a.iter().zip(b).all(|(a, b)| (a.min - b.min).length() < 1.0 && (a.max - b.max).length() < 1.0);
+    let before = places(s);
+    s.save("before it is minimized")?;
+    s.ctx().put_down = true;
+    s.rest();
+    expect(s.app().side.down && !s.app().side.open, "minimized it is only the notch")?;
+    expect(s.find("Open WA Glass").is_some() && s.find("Message Dad").is_none() && s.find("Collapse").is_none(), "nothing else is there")?;
+    expect(!minimized(s), "the real window stays")?;
+    s.save("minimized into the notch")?;
+    // What comes meanwhile was not read.
+    s.with(|a, ctx, _| a.receive(ctx, 2, "Are you there?"));
+    s.rest();
+    expect(s.app().chats[2].row.unread == 1, "nobody read it behind the notch")?;
+    // As small as Windows makes a minimized window, which ended the app once.
+    for size in [vec2(160.0, 26.0), vec2(1.0, 1.0)] {
+        s.resize(size.x, size.y);
+        // Has everything laid out anew.
+        s.app().close(3);
+        s.rest();
+    }
+    s.resize(screen.width(), screen.height());
+    s.rest();
+    s.press_on("Open WA Glass")?;
+    s.rest();
+    expect(!s.app().side.down && s.app().side.open && s.app().shown.open == floating, "the chats are back")?;
+    expect(same(places(s), &before) && s.app().side.joined == joined, "they are where they were")?;
+    expect(s.app().chats[2].row.unread == 0, "it is read once it is seen")?;
+    s.save("out of the notch again")?;
+    // The same without minimizing first, and out of it with the shortcut.
+    s.resize(160.0, 26.0);
+    s.app().close(3);
+    s.rest();
+    s.resize(screen.width(), screen.height());
+    s.rest();
+    expect(s.app().shown.open == floating && same(places(s), &before), "a tiny screen moves nothing")?;
+    s.ctx().put_down = true;
+    s.rest();
+    s.with(|a, ctx, shell| a.sidebar_shortcut(ctx, shell, false));
+    s.rest();
+    expect(!s.app().side.down && s.app().side.open && s.app().shown.open == floating, "the shortcut brings it back")?;
+    s.press_on("Back to the window")?;
+    s.rest();
+    expect(!s.shell().side_there() && !s.app().teller.off_taskbar && !s.app().teller.tray, "a window is in the taskbar")?;
+
+    // A call: from a window it keeps the button in the taskbar.
+    s.press_on("Call Dad")?;
+    later(s, 4.0);
+    s.ctx().put_down = true;
+    later(s, 0.5);
+    expect(s.app().side.up == Some(false) && !s.app().teller.off_taskbar, "a window keeps its button during a call")?;
+    s.ctx().put_down = true;
+    later(s, 1.0);
+    expect(s.app().side.up.is_none() && !s.shell().side_there(), "its button brings it back")?;
+    // In side mode it ends in the notch at the edge.
+    s.press_on("Move to the side of the screen")?;
+    later(s, 0.5);
+    s.ctx().put_down = true;
+    later(s, 0.5);
+    expect(s.app().side.up == Some(true) && s.app().teller.off_taskbar, "only the call is left in side mode")?;
+    s.save("only the call")?;
+    let turn = s.app().line.now.is_some();
+    expect(turn, "the call is still on")?;
+    s.app().line.now = None;
+    later(s, 1.5);
+    expect(!minimized(s) && s.shell().side() && s.app().side.up.is_none() && s.app().side.down, "without a call the notch at the edge is left")?;
+    s.press_on("Open WA Glass")?;
+    s.rest();
+    expect(s.app().shown.open == floating && s.find("Message Dad").or(s.find("Reply to Dad")).is_some(), "the chats are back after the call")?;
+    Ok(())
 }
 
 /// A call that stays when the window is minimized, and files that are handed
@@ -1956,7 +2007,6 @@ fn fourteenth(s: &mut Shots<Pools>) -> Result<(), String> {
     s.point(40.0, 500.0);
     later(s, 3.4);
     expect(!minimized(s) && s.app().side.up == Some(false), "only the call is left")?;
-    expect(!s.app().teller.off_taskbar, "a window keeps its button")?;
     expect(s.find("Show the call").is_some() && s.find("Message Maya").is_none(), "nothing else is there")?;
     s.save("only the notch at the top of the screen")?;
     let at = s.find("Show the call").ok_or("no notch")?.center();
@@ -1987,26 +2037,6 @@ fn fourteenth(s: &mut Shots<Pools>) -> Result<(), String> {
     s.press_on("Minimize")?;
     expect(minimized(s), "without a call it goes at once")?;
     s.ctx().host_commands.clear();
-
-    // The same in side mode, where it ends in the notch at the edge.
-    s.press_on("Move to the side of the screen")?;
-    later(s, 1.2);
-    s.press_on("Call Maya")?;
-    later(s, 4.0);
-    s.ctx().put_down = true;
-    later(s, 4.5);
-    expect(s.app().side.up == Some(true) && s.app().teller.off_taskbar, "only the call is left in side mode")?;
-    let at = s.find("Show the call").ok_or("no notch in side mode")?.center();
-    s.point(at.x, at.y);
-    later(s, 0.8);
-    s.press_on("Hang up")?;
-    later(s, 4.0);
-    expect(!minimized(s) && s.shell().side() && s.app().side.down, "without a call the notch at the edge is left")?;
-    s.press_on("Open WA Glass")?;
-    later(s, 1.0);
-    expect(s.app().shown.open == [0] && s.find("Message Maya").is_some(), "the chat is back")?;
-    s.press_on("Back to the window")?;
-    later(s, 1.5);
 
     // ----- files -----
     let dir = std::env::temp_dir().join(format!("wa-glass hand {}", std::process::id()));
@@ -2205,6 +2235,7 @@ pub fn script(s: &mut Shots<Pools>) -> Result<(), String> {
     match std::env::var("SHOTS_ONLY").as_deref() {
         Ok("second") => return second(s),
         Ok("side") => return side(s),
+        Ok("notch") => return notch(s),
         Ok("third") => return third(s),
         Ok("fourth") => return fourth(s),
         Ok("fifth") => return fifth(s),
