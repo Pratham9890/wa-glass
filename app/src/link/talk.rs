@@ -118,7 +118,11 @@ impl On {
         if self.many {
             aim.set(BITS, USUAL);
         }
-        if aim.stuck.swap(0, SeqCst) > 0 {
+        let stuck = aim.stuck.swap(0, SeqCst) > 0;
+        if !self.many && !handle.media_connected() {
+            // While it rings pictures wait, that says nothing about the line.
+            self.rate.begins(now);
+        } else if stuck {
             self.rate.dropped(now);
         }
         let mut told = None;
@@ -473,7 +477,7 @@ impl Inner {
                 }
             }
             // It didn't get out of this PC. The library asks for a whole
-            // picture itself.
+            // picture itself. While it still rings, `tune` starts this anew.
             CallEvent::OutboundMediaDropped { video_access_units: 1.., .. } if on.camera && !on.many => {
                 let now = on.now();
                 on.rate.dropped(now);
