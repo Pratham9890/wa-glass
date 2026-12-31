@@ -45,6 +45,7 @@ rust-glass, no web page. Notes for whoever works on it next, human or AI.
 - `kit/`: the window, live desktop, cards, viewer, motion, jobs, saving, and `ogg`, `sound`, `film`, `live` for voice
   messages, speakers and microphones, videos, camera and H.264. `kit/RECIPES.md` has pieces to copy.
 - `vendor/rust-glass/`: the library, changed for this kit. Never replace it by the one from crates.io.
+- `installer/`: the installer for one user, how it is packed and tested. See `docs/installer.md`.
 - `docs/`: `kit.md` (all functions), `library.md` (widgets), `layout.md`, `animation.md`, `glass.md`, `testing.md`,
   `troubleshooting.md`, `setup.md`.
 
