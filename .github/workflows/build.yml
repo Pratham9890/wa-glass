@@ -49,6 +49,7 @@ jobs:
         run: ./side-check.ps1
 
       - name: Check minimizing side mode with sample accounts
+        if: ${{ !cancelled() }}
         timeout-minutes: 25
         env:
           SHOTS_ONLY: notch
