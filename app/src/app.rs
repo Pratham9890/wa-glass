@@ -319,6 +319,7 @@ enum Act {
 
 impl GlassApp for Pools {
     const NAME: &'static str = "WA Glass";
+    const VERSION: &'static str = env!("CARGO_PKG_VERSION");
     const OWN_SETTINGS: bool = true;
 
     fn new(ctx: &mut Context, shell: &mut Shell) -> Self {

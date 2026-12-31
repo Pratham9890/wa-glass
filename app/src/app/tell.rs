@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::mpsc::{Sender, channel};
 use std::sync::Arc;
 
 use glass_kit::prelude::*;
@@ -37,12 +38,43 @@ impl Recent {
 /// What was done with a message of Windows: the account, the chat, and what.
 type Done = (String, PersonId, tray::Heard);
 
+type Job = Box<dyn FnOnce() + Send + 'static>;
+
+/// Keep toast updates and withdrawals in order so a late update cannot
+/// restore an alert after its chat has been read.
+#[derive(Default)]
+struct ToastQueue {
+    tx: Option<Sender<Job>>,
+}
+
+impl ToastQueue {
+    fn later(&mut self, job: impl FnOnce() + Send + 'static) {
+        let mut job: Job = Box::new(job);
+        if let Some(tx) = &self.tx {
+            match tx.send(job) {
+                Ok(()) => return,
+                Err(err) => job = err.0,
+            }
+        }
+        // Start on demand or replace a disconnected worker. Dropping the
+        // last sender lets the worker finish after it drains the queue.
+        let (tx, rx) = channel::<Job>();
+        let worker = std::thread::Builder::new().name("tray messages".into()).spawn(move || {
+            for job in rx { job(); }
+        });
+        if worker.is_ok() && tx.send(job).is_ok() {
+            self.tx = Some(tx);
+        }
+    }
+}
+
 pub struct Teller {
     pub rules: Rules,
     pub sounds: super::sounds::Sounds,
     /// Closing the window only hides it.
     pub stay: bool,
     jobs: Jobs<Done>,
+    toasts: ToastQueue,
     told: Recent,
     pub(super) current_unread: u32,
     pub(super) total_unread: u32,
@@ -65,6 +97,7 @@ impl Teller {
             sounds: super::sounds::Sounds::new(shell, rules.sound),
             stay: read("stay"),
             jobs: Jobs::new(ctx),
+            toasts: ToastQueue::default(),
             told: Recent::default(),
             current_unread: 0,
             total_unread: 0,
@@ -285,7 +318,7 @@ impl Pools {
         let note = tray::Note { title, text, group: format!("{} {}", a.info.key, m.chat), image, reply: (!hidden && !is_channel(&m.chat)).then(|| "Reply".into()), silent: true };
         let sounds = self.teller.sounds.clone();
         let (tell, key, chat) = (self.teller.jobs.tell(), a.info.key.clone(), m.chat.clone());
-        std::thread::spawn(move || {
+        self.teller.toasts.later(move || {
             let mut note = note;
             if let Some(row) = store.and_then(|s| s.chat(&chat).ok().flatten()) {
                 if row.muted > now {
@@ -304,7 +337,7 @@ impl Pools {
         });
     }
 
-    fn tell_status(&self, shell: &Shell, n: usize, m: &Message) {
+    fn tell_status(&mut self, shell: &Shell, n: usize, m: &Message) {
         let here = n == self.office.now;
         if here && self.sheets.hushed.contains(&m.sender) {
             return;
@@ -346,13 +379,13 @@ impl Pools {
     }
 
     /// Without a field for an answer.
-    fn tell_note(&self, _shell: &Shell, n: usize, chat: &str, title: String, text: String) {
+    fn tell_note(&mut self, _shell: &Shell, n: usize, chat: &str, title: String, text: String) {
         let key = self.office.all[n].info.key.clone();
         let note = tray::Note { title, text, group: format!("{key} {chat}"), silent: !self.teller.rules.sound, ..Default::default() };
         let (tell, chat) = (self.teller.jobs.tell(), chat.to_string());
         // What is known of a chat of another account is only on the disk.
         let store = if n == self.office.now { None } else { self.office.all[n].store.clone() };
-        std::thread::spawn(move || {
+        self.teller.toasts.later(move || {
             let mut note = note;
             if let Some(row) = store.and_then(|s| s.chat(&chat).ok().flatten()) {
                 if row.muted > talk::now() {
@@ -373,7 +406,9 @@ impl Pools {
         if !self.made_up {
             let group = format!("{} {chat}", self.office.key());
             self.teller.burst.read(&group);
-            std::thread::spawn(move || tray::withdraw(&group));
+            // After every message of this chat that was asked before, so none
+            // of them is shown again once the reading took it away.
+            self.teller.toasts.later(move || tray::withdraw(&group));
         }
     }
 }
@@ -391,5 +426,26 @@ mod tests {
         assert!(recent.first("b", "fresh", NEW + 60_000));
         assert_eq!(recent.ids.len(), 2);
         assert!(!recent.first("a", "shared", NEW + 60_000));
+    }
+
+    #[test]
+    fn a_burst_is_shown_before_the_chat_is_read() {
+        use std::time::Duration;
+        let mut queue = ToastQueue::default();
+        let (release, gate) = channel();
+        let (tx, events) = channel();
+        let first = tx.clone();
+        queue.later(move || {
+            gate.recv_timeout(Duration::from_secs(5)).unwrap();
+            first.send(("burst", std::thread::current().id())).unwrap();
+        });
+        queue.later(move || tx.send(("read", std::thread::current().id())).unwrap());
+        assert!(events.try_recv().is_err());
+        release.send(()).unwrap();
+        drop(queue);
+        let (event, worker) = events.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(event, "burst");
+        assert_ne!(worker, std::thread::current().id());
+        assert_eq!(events.recv_timeout(Duration::from_secs(5)).unwrap(), ("read", worker));
     }
 }
