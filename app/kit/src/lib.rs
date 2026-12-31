@@ -18,6 +18,7 @@
 //! | `web` | Pages, JSON and downloads from the internet, with the feature `web` |
 //! | [`secret`] | Saves a password or key encrypted for the Windows user |
 //! | [`tray`] | An icon beside the clock, and messages of Windows |
+//! | [`place`] | Where the data is, also for a portable app |
 //! | [`win`] | Folder dialog, taskbar progress and other things only Windows does |
 //! | [`shots`] | Pictures and a text of every screen without a window, for testing |
 
@@ -36,6 +37,7 @@ pub mod motion;
 pub mod ogg;
 pub mod page;
 pub mod pics;
+pub mod place;
 pub mod scan;
 pub mod secret;
 pub mod shell;

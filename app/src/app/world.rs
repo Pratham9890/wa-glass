@@ -197,7 +197,12 @@ impl Pools {
 
     fn open_account(&mut self, shell: &mut Shell, key: String) {
         let folder = accounts(shell).join(&key);
-        let store = match Store::open(&folder) {
+        let mut store = Store::open(&folder);
+        if glass_kit::place::portable() {
+            // The folder of the app may be somewhere else since the last time.
+            store = store.and_then(|s| s.settle(&folder).map(|()| s));
+        }
+        let store = match store {
             Ok(s) => s,
             Err(e) => {
                 shell.say(e);

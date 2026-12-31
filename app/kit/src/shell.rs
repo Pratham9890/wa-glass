@@ -13,6 +13,7 @@ use rust_glass::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use crate::capture::Capture;
 use crate::look::{Tune, small_button, value_row};
 use crate::motion::{COME, GO};
+use crate::place;
 use crate::shots::Shots;
 use crate::store::Settings;
 use crate::win;
@@ -970,6 +971,13 @@ impl<A: GlassApp> App for Host<A> {
 pub fn start<A: GlassApp>(icon: &[u8], script: fn(&mut Shots<A>) -> Result<(), String>) {
     let args: Vec<String> = std::env::args().collect();
     let value = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1).cloned());
+    let folder = match place::settle(A::NAME) {
+        Ok(f) => f,
+        Err(e) => {
+            win::error(A::NAME, &e);
+            std::process::exit(1);
+        }
+    };
     if let Some(dir) = value("--shots") {
         let size = value("--size").and_then(|s| {
             let (w, h) = s.split_once('x')?;
@@ -977,7 +985,6 @@ pub fn start<A: GlassApp>(icon: &[u8], script: fn(&mut Shots<A>) -> Result<(), S
         });
         std::process::exit(crate::shots::run(&dir, size.unwrap_or(A::SIZE), script));
     }
-    let folder = folder(A::NAME);
     let _ = std::fs::create_dir_all(&folder);
     let crash = folder.join("crash.txt");
     let usual = std::panic::take_hook();
@@ -986,8 +993,24 @@ pub fn start<A: GlassApp>(icon: &[u8], script: fn(&mut Shots<A>) -> Result<(), S
         usual(p);
     }));
     let check = value("--check");
-    if check.is_none() && !win::only_one(A::NAME) {
-        return;
+    // A portable app and one that is installed may run side by side, and a
+    // second start has to find the window of the right one, not a folder.
+    let title = if place::portable() { format!("{} (portable)", A::NAME) } else { A::NAME.to_string() };
+    // Kept open until the app ends.
+    let mut _held = None;
+    if check.is_none() {
+        if place::portable() {
+            match alone(&folder, &title) {
+                Ok(Some(f)) => _held = Some(f),
+                Ok(None) => return,
+                Err(e) => {
+                    win::error(&title, &e);
+                    std::process::exit(1);
+                }
+            }
+        } else if !win::only_one(&title) {
+            return;
+        }
     }
     let icon = image::load_from_memory(icon).ok().map(|i| {
         let i = i.to_rgba8();
@@ -995,7 +1018,7 @@ pub fn start<A: GlassApp>(icon: &[u8], script: fn(&mut Shots<A>) -> Result<(), S
     });
     let host = Host::<A>::new(folder, None, check);
     let options = Options {
-        title: A::NAME.into(),
+        title: title.clone(),
         size: A::SIZE,
         min_size: A::LEAST,
         place: host.shell.place,
@@ -1005,15 +1028,24 @@ pub fn start<A: GlassApp>(icon: &[u8], script: fn(&mut Shots<A>) -> Result<(), S
         ..Default::default()
     };
     if let Err(e) = run(options, host) {
-        win::error(A::NAME, &e);
+        win::error(&title, &e);
         std::process::exit(1);
     }
 }
 
-/// Where the app `name` keeps its data.
-pub fn folder(name: &str) -> PathBuf {
-    let base = std::env::var_os("LOCALAPPDATA").map_or_else(std::env::temp_dir, PathBuf::from);
-    base.join(name)
+/// Takes the data of a portable app. `None`: it runs already, and its window is
+/// shown. That one may still be starting or ending, so this waits a little.
+fn alone(data: &Path, title: &str) -> Result<Option<std::fs::File>, String> {
+    for _ in 0..20 {
+        if let Some(f) = place::take(data)? {
+            return Ok(Some(f));
+        }
+        if win::bring(title) {
+            return Ok(None);
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    Err(format!("Something else is using the data of this app in\n{}\n\nClose the app there first, also for other users of this PC.", data.display()))
 }
 
 #[cfg(test)]

@@ -40,6 +40,10 @@ rust-glass, no web page. Notes for whoever works on it next, human or AI.
   `files.rs` files up and down, piece by piece with progress. Never read a whole file or video into memory.
 - `src/store.rs`: the database.
   `src/model.rs`: what they and the window say to each other (`News`, `Ask`).
+- `kit/src/place.rs`: where the data is. With `portable.marker` beside the exe everything is in `Data` beside it, temporary
+  files too, and it does not start if it can't write there. The folder may move: paths in the database are set right by
+  `Store::settle`, so every new column with a path has to go in there. `portable.ps1` makes the ZIP and
+  `portable-check.ps1` tries it, both used by `.github/workflows/portable.yml`.
 - `src/notify.rs`: which messages Windows tells about.
 - `src/shots.rs`: uses the app by script and saves pictures. Change it together with the app.
 - `kit/`: the window, live desktop, cards, viewer, motion, jobs, saving, and `ogg`, `sound`, `film`, `live` for voice
@@ -71,7 +75,7 @@ If plain `cargo` doesn't work: `& "$env:LOCALAPPDATA\glass-tools\cargo.ps1" buil
 
 ## Privacy
 
-Logins and messages are in `%LOCALAPPDATA%\WA Glass\accounts`. Never copy them into the project, print them, or
+Logins and messages are in `%LOCALAPPDATA%\WA Glass\accounts`, and in the portable edition in `Data\accounts` beside the exe. Never copy them into the project, print them, or
 take pictures of the real window. `--shots` always uses made-up people.
 
 ## Git

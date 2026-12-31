@@ -434,7 +434,7 @@ impl GlassApp for Pools {
             new_timer: shell.settings.read("new timer").unwrap_or(0),
             keep_archived: shell.settings.read("keep archived").unwrap_or(true),
             enter_sends: shell.settings.read("enter sends").unwrap_or(true),
-            usual: (shell.settings.read("paint").unwrap_or(0), shell.settings.get("wall").unwrap_or_default().to_string()),
+            usual: (shell.settings.read("paint").unwrap_or(0), theme::usual_file(shell)),
             side: side::Side::new(shell),
             blocked: HashSet::new(),
             trash: Vec::new(),
