@@ -43,17 +43,15 @@ Without `windres` the exe file has no icon there, which is only a warning. The w
 
 ## Without tools of your own
 
-For a chat that can't run commands, or a computer that can't build. GitHub does it:
+GitHub Actions builds the app on a Windows runner after each push. You can also use
+**Actions → Windows build → Run workflow** and select a branch.
 
-1. The user makes a repository on https://github.com and uploads the project (all files, also the folders `.github` and `.cargo`,
-   which start with a dot. By drag and drop on the page they are easily forgotten).
-2. `.github/workflows/build.yml` is in the starter. It starts by itself with every upload: tests, build, pictures.
-3. After about 7 minutes (later 4): the page "Actions", the newest run, "Artifacts", `app`. In it are the exe and the pictures.
-4. If it fails: open the run and the red step, and copy the last 40 lines into the chat.
+1. Sign in to GitHub and open a successful **Windows build** run for the commit you want.
+2. Under **Artifacts**, download **WA-Glass-Windows-x64** and extract `wa-glass.exe`.
+3. The executable is available for 14 days. The separate **Sample-screenshots** artifact
+   contains the interface test report and sample images for 3 days.
 
-If you can't run commands, hand over whole files, not pieces: `src/app.rs`, `src/app/`, `src/shots.rs`, and what
-else changed. Say where each one goes. Keep strictly to `kit.md` and `RECIPES.md`, as nobody will tell you
-about a wrong name until the build runs.
+The workflow lives at `.github/workflows/build.yml` in the repository root. Cargo runs in `app`.
 
 ## What is in a project
 

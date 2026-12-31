@@ -3,3 +3,18 @@ app/pictures*
 logs
 backup-*
 *.skill
+
+# Local account data, credentials and signing keys
+accounts/
+*.sqlite
+*.sqlite3
+*.db
+*.db-*
+*.sqlite*-*
+.env
+.env.*
+!.env.example
+*.pfx
+*.p12
+*.key
+*.pem
