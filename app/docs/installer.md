@@ -23,8 +23,8 @@ The terms of everything inside are in the folder `licenses` of the program. Chec
 
 | | MSIX | Inno Setup |
 |---|---|---|
-| Without a certificate | Can't be installed by a normal user | Works, SmartScreen warns of an unknown publisher |
-| Data after uninstall | New files in AppData are redirected into the package and deleted with it | Stays in `%LOCALAPPDATA%\WA Glass` |
+| Without a certificate | Only an administrator can install it, with a PowerShell command | Works, SmartScreen warns of an unknown publisher |
+| Data after uninstall | New files in AppData go into a private place and are deleted with the app, unless the package asks for a restricted capability | Stays in `%LOCALAPPDATA%\WA Glass` |
 | Start with Windows, notifications | Need a package manifest and other code than the `Run` key used now | Work as they are |
 | Updates, clean removal | Done by Windows, updates can load only what changed | A new installer each time, removal by its own uninstaller |
 
