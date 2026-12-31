@@ -54,8 +54,15 @@ pub struct Side {
     /// Minimized while you are in a call: only that is left, at the top of
     /// the screen. Whether it was in side mode before.
     pub up: Option<bool>,
+    /// Minimized in side mode: only the notch is left. The strip goes in, and
+    /// the chats that float keep their places and are only not drawn.
+    pub down: bool,
     /// How far everything else has gone for that.
     pub hush: Spring,
+    /// What was hidden in the last frame is seen again.
+    was_hushed: bool,
+    /// The screen was too small to lay anything out.
+    tiny: bool,
     /// Another window has the keyboard since.
     gave: bool,
 }
@@ -63,15 +70,51 @@ pub struct Side {
 impl Side {
     pub fn new(shell: &Shell) -> Self {
         let right = shell.settings.get("side").is_none_or(|s| s.starts_with('r'));
-        let y = shell.settings.read("side height").unwrap_or(0.5);
+        let y = shell.settings.read("side height").filter(|y: &f32| y.is_finite()).map_or(0.5, |y| y.clamp(0.05, 0.95));
         let rest = Spring::new(0.0);
-        Self { right, y, open: false, shortcut: None, choosing_key: false, summon: false, t: rest, hold: None, at: Vec2::ZERO, spots: HashMap::new(), joined: Vec::new(), tucked: HashMap::new(), show: None, up: None, hush: rest, gave: false }
+        Self { right, y, open: false, shortcut: None, choosing_key: false, summon: false, t: rest, hold: None, at: Vec2::ZERO, spots: HashMap::new(), joined: Vec::new(), tucked: HashMap::new(), show: None, up: None, down: false, hush: rest, was_hushed: false, tiny: false, gave: false }
     }
     pub fn clear(&mut self) {
         self.spots.clear();
         self.joined.clear();
         self.tucked.clear();
     }
+}
+
+/// `v` between two bounds. While a window is minimized or a screen changes
+/// they can be the wrong way round, where `clamp` panics: then the middle.
+pub(super) fn within(v: f32, low: f32, high: f32) -> f32 {
+    if low <= high && v.is_finite() { v.clamp(low, high) } else { (low + high) * 0.5 }
+}
+
+/// Whether there is room for the strip or the notch at all. A minimized
+/// window is only as large as a title bar.
+fn fits(area: Rect) -> bool {
+    area.width() >= STRIP + 24.0 && area.height() >= TALL + 24.0
+}
+
+/// The strip in this area, `down` from 0 to 1.
+fn strip_in(area: Rect, right: bool, down: f32) -> Rect {
+    let h = (area.height() - 32.0).min(TOP + CELL.y * 5.0 + 22.0).max(1.0);
+    let mid = within(area.min.y + down * area.height(), area.min.y + h * 0.5 + 16.0, area.max.y - h * 0.5 - 16.0);
+    let x = if right { area.max.x - 12.0 - STRIP } else { area.min.x + 12.0 };
+    Rect::from_min_size(vec2(x, mid - h * 0.5), vec2(STRIP, h))
+}
+
+/// The notch at the edge of this area, larger with a file over it, or beyond
+/// the edge.
+fn notch_in(area: Rect, right: bool, down: f32, swell: f32, hides: bool) -> Rect {
+    let size = vec2(OUT + BEYOND, TALL) + vec2(12.0, 26.0) * swell;
+    let half = size.y * 0.5;
+    let y = within(area.min.y + down * area.height(), area.min.y + half + 12.0, area.max.y - half - 12.0);
+    let inside = size.x * 0.5 - BEYOND;
+    let x = match (hides, right) {
+        (false, true) => area.max.x - inside,
+        (false, false) => area.min.x + inside,
+        (true, true) => area.max.x + size.x,
+        (true, false) => area.min.x - size.x,
+    };
+    Rect::from_center_size(vec2(x, y), size)
 }
 
 fn overlap(a: Rect, b: Rect) -> bool {
@@ -160,20 +203,15 @@ pub fn room_for(area: Rect) -> usize {
 impl Pools {
     /// The strip, as it is when it does not move.
     fn strip(&self, area: Rect) -> Rect {
-        let h = (area.height() - 32.0).min(TOP + CELL.y * 5.0 + 22.0);
-        let mid = (area.min.y + self.side.y * area.height()).clamp(area.min.y + h * 0.5 + 16.0, area.max.y - h * 0.5 - 16.0);
-        let x = if self.side.right { area.max.x - 12.0 - STRIP } else { area.min.x + 12.0 };
-        Rect::from_min_size(vec2(x, mid - h * 0.5), vec2(STRIP, h))
+        strip_in(area, self.side.right, self.side.y)
     }
     fn edge_drop(&self, area: Rect) -> Rect {
-        let size = vec2(OUT + BEYOND, TALL) + vec2(12.0, 26.0) * self.hand.swell.value;
-        let half = size.y * 0.5;
-        let y = (area.min.y + self.side.y * area.height()).clamp(area.min.y + half + 12.0, area.max.y - half - 12.0);
-        let inside = size.x * 0.5 - BEYOND;
-        let x = if self.side.right { area.max.x - inside } else { area.min.x + inside };
         // Beyond the edge while the pool with files stands there.
-        let x = if !self.hand.hides { x } else if self.side.right { area.max.x + size.x } else { area.min.x - size.x };
-        Rect::from_center_size(vec2(x, y), size)
+        notch_in(area, self.side.right, self.side.y, self.hand.swell.value, self.hand.hides && !self.side.down)
+    }
+    /// Minimized: chats, panels and pictures are there, but nobody sees them.
+    pub(super) fn hushed(&self) -> bool {
+        self.side.up.is_some() || self.side.down
     }
 
     pub(super) fn bind_sidebar(&mut self, ctx: &Context, shell: &mut Shell, key: Option<char>) -> bool {
@@ -210,6 +248,7 @@ impl Pools {
 
     pub(super) fn aside_ends(&mut self, ctx: &mut Context, shell: &mut Shell) {
         self.side.open = false;
+        self.side.down = false;
         self.find_close();
         shell.come_back(ctx);
         self.dirty = true;
@@ -217,6 +256,9 @@ impl Pools {
     }
 
     pub(super) fn strip_open(&mut self, on: bool) {
+        // Files that wait in their pool come back alone, without the strip.
+        let on = on && !(self.side.down && self.hand.on());
+        self.side.down = false;
         self.side.open = on;
         if !on {
             self.find_close();
@@ -226,13 +268,25 @@ impl Pools {
         self.dirty = true;
     }
 
+    /// Minimized in side mode: into the notch, and out of it as it was.
+    fn tuck_in(&mut self, ctx: &mut Context) {
+        self.strip_open(false);
+        self.side.down = true;
+        (self.drag, self.side.hold) = (None, None);
+        ctx.set_focus(None);
+        ctx.request_repaint();
+    }
+
     /// Minimized while you are in a call: the window pours up into the call at
-    /// the top of the screen, and comes back out of it.
+    /// the top of the screen, and comes back out of it. Without a call side
+    /// mode goes into its notch. A real minimized window would have no button
+    /// in the taskbar to come back from.
     fn put_down(&mut self, ctx: &mut Context, shell: &mut Shell) {
         let asked = std::mem::take(&mut ctx.put_down);
-        ctx.stays_up = self.line.on() && shell.sees();
+        let calls = self.line.on() && shell.sees();
+        let mut stays = true;
         match self.side.up {
-            None if asked && ctx.stays_up => {
+            None if asked && calls => {
                 let was = shell.side_there();
                 if !was {
                     shell.go_aside(ctx);
@@ -242,18 +296,23 @@ impl Pools {
                 self.drag = None;
                 ctx.set_focus(None);
             }
+            // Locked, the notch could not be opened again.
+            None if asked && shell.side() && !self.lock.on => self.tuck_in(ctx),
             None => {}
-            Some(was) if !self.called() && !self.line.there() => {
+            Some(true) if !self.called() && !self.line.there() => {
+                self.side.up = None;
+                self.tuck_in(ctx);
+            }
+            Some(_) if !self.called() && !self.line.there() => {
                 // Hung up: now it is minimized like any other window.
                 self.side.up = None;
                 ctx.host_commands.push(HostCommand::Minimize);
-                if !was {
-                    ctx.host_commands.push(HostCommand::Side(false));
-                }
+                ctx.host_commands.push(HostCommand::Side(false));
+                stays = false;
             }
-            // Its button in the taskbar was clicked, or it was called back
-            // from the tray.
-            Some(_) if asked || (self.side.gave && ctx.input.focused && !ctx.input.pointer.is_some_and(|p| p.y < ctx.screen.min.y + 130.0 && (p.x - ctx.screen.center().x).abs() < 220.0)) => self.pick_up(ctx, shell),
+            // Its button in the taskbar was clicked, which only a window has,
+            // or it was called back from the tray.
+            Some(was) if (asked && !was) || (self.side.gave && ctx.input.focused && !ctx.input.pointer.is_some_and(|p| p.y < ctx.screen.min.y + 130.0 && (p.x - ctx.screen.center().x).abs() < 220.0)) => self.pick_up(ctx, shell),
             Some(_) => {
                 if !self.side.gave && self.side.hush.value > 0.98 {
                     glass_kit::win::give_way(shell.window);
@@ -262,7 +321,15 @@ impl Pools {
                 }
             }
         }
-        let up = self.side.up.is_some();
+        ctx.stays_up = stays && (calls || shell.side());
+        // In the call that is left of a window its button stays.
+        self.reachable(ctx, shell, shell.side() && self.side.up != Some(false));
+        let up = self.hushed();
+        if std::mem::replace(&mut self.side.was_hushed, up) && !up {
+            for k in self.shown.open.clone() {
+                self.seen(k);
+            }
+        }
         let tuning = if up { Tuning::new(0.12, 1.0) } else { Tuning::new(0.36, 1.0) };
         if self.side.hush.step(up as u8 as f32, ctx.tuning(tuning), ctx.dt * shell.pace) {
             ctx.request_repaint();
@@ -274,6 +341,7 @@ impl Pools {
         if self.side.up.take() == Some(false) {
             shell.come_back(ctx);
         }
+        self.side.down = false;
         self.dirty = true;
         ctx.request_repaint();
     }
@@ -358,7 +426,11 @@ impl Pools {
         let x = if self.side.right { strip.min.x - 12.0 - wide } else { strip.max.x + 12.0 };
         let body = Rect { min: vec2(x, area.min.y + 12.0), max: vec2(x + wide, area.max.y - 12.0) };
         shell.side_goal = Some((goal, round, body));
-        if self.dirty {
+        // Laid out in no space at all, chats would lose their places.
+        if !fits(area) {
+            self.side.tiny = true;
+        } else if self.dirty | std::mem::take(&mut self.side.tiny) {
+            self.dirty = true;
             self.lay_out(area, strip, drop);
         }
     }
@@ -376,7 +448,7 @@ impl Pools {
                 free.min.x = strip.max.x + 12.0;
             }
         }
-        let y = (strip.center().y).clamp(area.min.y + size.y * 0.5, area.max.y - size.y * 0.5);
+        let y = within(strip.center().y, area.min.y + size.y * 0.5, area.max.y - size.y * 0.5);
         for &k in &self.shown.open {
             if self.side.spots.contains_key(&k) {
                 continue;
@@ -477,11 +549,11 @@ impl Pools {
                 if moved && let Some(p) = hit.pointer.or(Some(self.side.at)) {
                     let area = ctx.screen;
                     self.side.right = p.x > area.center().x;
-                    self.side.y = ((p.y + off.y - area.min.y) / area.height()).clamp(0.05, 0.95);
+                    self.side.y = ((p.y + off.y - area.min.y) / area.height().max(1.0)).clamp(0.05, 0.95);
                     shell.settings.set("side", if self.side.right { "right" } else { "left" });
                     shell.settings.set("side height", self.side.y);
                     self.dirty = true;
-                } else if small && hit.released && !self.hand.on() {
+                } else if small && hit.released && (self.side.down || !self.hand.on()) {
                     self.strip_open(true);
                 }
             }
@@ -676,6 +748,40 @@ mod tests {
             assert!(magnet(near(72.0), at, CHAT.x, false).is_none());
             assert!(magnet(near(110.0), at, CHAT.x, true).is_none());
             assert!(magnet(at, at, CHAT.x, true).is_none());
+        }
+    }
+
+    /// A minimized window has 26 points: the bounds were 60 and -34 there, and
+    /// `clamp` ended the app.
+    #[test]
+    fn no_screen_is_too_small() {
+        assert_eq!(within(5.0, 60.0, -34.0), 13.0);
+        assert_eq!(within(f32::NAN, 0.0, 10.0), 5.0);
+        assert_eq!((within(-1.0, 0.0, 10.0), within(4.0, 0.0, 10.0), within(11.0, 0.0, 10.0)), (0.0, 4.0, 10.0));
+        for h in [0.0, 1.0, 17.333, 26.0, 119.0, 120.0, 500.5, 653.3333, 1032.0] {
+            for w in [0.0, 1.0, 160.0, 1920.0] {
+                for at in [vec2(0.0, 0.0), vec2(-32000.0, -32000.0)] {
+                    let area = Rect::from_min_size(at, vec2(w, h));
+                    for (right, down) in [(true, 0.05), (false, 0.5), (true, 0.95)] {
+                        let all = [strip_in(area, right, down), notch_in(area, right, down, 0.0, false), notch_in(area, right, down, 1.2, true)];
+                        assert!(all.iter().all(|r| r.center().x.is_finite() && r.center().y.is_finite() && r.height() > 0.0), "{area:?}: {all:?}");
+                    }
+                }
+            }
+        }
+        assert!(!fits(rect(0.0, 0.0, 160.0, 26.0)) && fits(rect(0.0, 0.0, 900.0, 600.0)));
+    }
+
+    /// Where there is room, the notch and the strip stay on the screen.
+    #[test]
+    fn the_notch_stays_on_the_screen() {
+        let area = rect(0.0, 0.0, 1240.0, 820.0);
+        for down in [0.0, 0.05, 0.5, 0.95, 1.0] {
+            for right in [false, true] {
+                for r in [notch_in(area, right, down, 0.0, false), strip_in(area, right, down)] {
+                    assert!(r.min.y >= 12.0 && r.max.y <= 808.0 && r.intersects(&area), "{r:?}");
+                }
+            }
         }
     }
 

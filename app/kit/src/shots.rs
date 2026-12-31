@@ -74,6 +74,14 @@ impl<A: GlassApp> Shots<A> {
         self.host.step(&mut self.app, FRAME, events);
     }
 
+    /// Another size of the screen, in points, as when Windows minimizes the
+    /// window. Runs one frame in it.
+    pub fn resize(&mut self, width: f32, height: f32) {
+        self.size = ((width * PPP) as u32, (height * PPP) as u32);
+        self.host.resize(self.size.0, self.size.1);
+        self.step(&[]);
+    }
+
     /// Goes on until everything stands still and work on other threads had
     /// time to arrive. All functions that click or type do this at the end.
     pub fn rest(&mut self) {

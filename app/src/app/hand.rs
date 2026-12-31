@@ -9,6 +9,7 @@ use glass_kit::rust_glass::animation::SpringRect;
 use glass_kit::shell::{RIM, rim};
 
 use super::people::{INK, MILK};
+use super::side::within;
 use super::water::DARK;
 use super::{Pools, media, tap};
 use crate::model::{PersonId, is_chat};
@@ -141,7 +142,7 @@ impl Pools {
     }
 
     fn hand_begin(&mut self, ctx: &mut Context) {
-        if self.side.open {
+        if self.side.open || self.side.down {
             self.strip_open(false);
         }
         self.unpack();
@@ -279,7 +280,7 @@ impl Pools {
             Some(l) => vec2(l.size.x + 52.0, 48.0),
             None => POOL,
         };
-        let mid = if word.is_some() { y } else { y.clamp(screen.min.y + POOL.y * 0.5 + 16.0, screen.max.y - POOL.y * 0.5 - 40.0) };
+        let mid = if word.is_some() { y } else { within(y, screen.min.y + POOL.y * 0.5 + 16.0, screen.max.y - POOL.y * 0.5 - 40.0) };
         // The pool goes on beyond the edge, so it has no corners there.
         let long = size + vec2(60.0, 0.0);
         let there = step == Step::Pool || word.is_some();

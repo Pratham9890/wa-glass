@@ -493,16 +493,21 @@ impl GlassApp for Pools {
         self.peek_on(ctx);
         self.play(ctx, shell);
         self.people_act(ctx);
-        if self.side.up.is_none() {
+        if !self.hushed() {
             self.keys(ctx, shell);
         }
         self.side_on(ctx, shell);
         self.move_on(ctx, shell);
         self.walls_come(ctx);
         let set = std::mem::take(&mut shell.settings_open);
-        // Minimized with a call: that is all there is.
+        // Minimized with a call or into the notch: that is all there is.
         let hush = self.side.hush.value.clamp(0.0, 1.0);
         if hush > 0.98 {
+            if self.side.down && self.side.up.is_none() {
+                self.lock_waits(ctx, shell);
+                let layer = ctx.layer(Id::new("water"), Order::Content);
+                self.side_face(ctx, shell, layer);
+            }
             self.calling(ctx, shell);
             self.ringing(ctx, shell);
             return;
@@ -520,7 +525,14 @@ impl GlassApp for Pools {
         let layer = ctx.layer(Id::new("water"), Order::Content);
         // Below a photo nothing reacts.
         ctx.ghost |= self.photo.is_some();
+        // The notch stays while everything goes into it.
+        let old = (ctx.fade, ctx.ghost);
+        if self.side.up.is_none() {
+            ctx.fade = 1.0;
+            ctx.ghost = self.photo.is_some() && !self.side.down;
+        }
         self.side_face(ctx, shell, layer);
+        (ctx.fade, ctx.ghost) = old;
         self.glass(ctx, shell, layer);
         for k in 0..self.chats.len() {
             self.chat(ctx, shell, layer, k);
@@ -697,6 +709,10 @@ impl Pools {
     }
 
     pub fn open(&mut self, ctx: &mut Context, shell: &mut Shell, k: usize) {
+        if std::mem::take(&mut self.side.down) {
+            self.dirty = true;
+            ctx.request_repaint();
+        }
         self.pond_close();
         self.board_close();
         if self.calls_on() {

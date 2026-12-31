@@ -12,7 +12,8 @@ rust-glass, no web page. Notes for whoever works on it next, human or AI.
   - `life.rs` new messages, typing, coming forward. `people.rs` made-up people for tests.
   - `panel.rs` a sheet of its own, used by `login.rs`, `accounts.rs`, `pick.rs`, `emoji.rs`, `list.rs`, `parcel.rs`.
   - `side.rs` side mode: the notch at the edge (a drop only in your hand), the strip, floating chats, and `put_down`: minimized during a call only that
-    is left (`Side::up`), nothing else is drawn. `react.rs` reactions. `photo.rs` a lifted photo, and from one to the next.
+    is left (`Side::up`), without one only the notch (`Side::down`), nothing else is drawn and nothing counts as read. Side mode is not in the taskbar or
+    Alt+Tab, only in the tray (`reachable` in `tell.rs`). `react.rs` reactions. `photo.rs` a lifted photo, and from one to the next.
   - `hand.rs` a file that is let go at the edge: the people around it, and the pool with preview, caption and Send. It uses
     the files of `parcel.rs`. Letting go never sends, only Send does.
   - `trade.rs` things that take the place of others: `trade` for another page, `row` for lists that sort themselves anew,

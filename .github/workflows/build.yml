@@ -47,6 +47,19 @@ jobs:
       - name: Check the interface with sample accounts
         run: cargo +stable run --locked --release --bin wa-glass -- --shots pictures
 
+      - name: Check side mode and minimizing with sample accounts
+        shell: pwsh
+        run: |
+          foreach ($part in 'side', 'fourteenth') {
+            $env:SHOTS_ONLY = $part
+            cargo +stable run --locked --release --bin wa-glass -- --shots "pictures/$part"
+            if ($LASTEXITCODE) { exit 1 }
+          }
+
+      - name: Check the real window in side mode
+        shell: pwsh
+        run: ./side-check.ps1
+
       - name: Upload sample screenshots and report
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6

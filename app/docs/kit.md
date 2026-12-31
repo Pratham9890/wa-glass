@@ -352,6 +352,7 @@ win::only_one("My Notes") -> bool   // false if the app runs already, and shows 
 win::taskbar(h, win::Bar::Runs(500))    // progress of 1000. Also Off, Waits(n), Wrong
 win::call(h)                        // the taskbar button lights up until the user looks
 win::keep_awake(true)               // the computer does not sleep, on this thread
+win::on_taskbar(h, false, ctx.waker())  // out of the taskbar and Alt+Tab, true puts it back
 win::hide(h), win::show(h), win::visible(h), win::in_front(h)
 tray::show("Text", || clicked()), tray::hide()
 tray::announce("My Notes", &icon_png, &tray::Message { title, text, picture: None, page: None }, || clicked()) -> Result

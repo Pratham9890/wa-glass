@@ -686,7 +686,7 @@ impl Flow {
                     let far = from.length().max(0.1);
                     if far < need {
                         let p = *c + from * (need / far);
-                        let p = vec2(p.x.clamp(room.min.x + half, (room.max.x - half).max(room.min.x + half)), p.y.clamp(room.min.y + half, room.max.y - half));
+                        let p = vec2(p.x.clamp(room.min.x + half, (room.max.x - half).max(room.min.x + half)), super::side::within(p.y, room.min.y + half, room.max.y - half));
                         for (v, goal) in [(&mut b.hx, p.x), (&mut b.hy, p.y), (&mut b.cx, p.x), (&mut b.cy, p.y)] {
                             v.to(goal, 0.0);
                         }
