@@ -532,7 +532,7 @@ impl Shell {
             let small = (body.width().min(body.height()) / 420.0).clamp(0.12, 1.0);
             (m.refraction, m.depth) = (m.refraction * small, m.depth * small.max(0.3));
             (m.shadow, m.shadow_radius, m.shadow_y) = (self.tune.shadow, 16.0, 4.0);
-            round = a.round.value.clamp(1.0, body.width().min(body.height()) * 0.5);
+            round = a.round.value.clamp(1.0, (body.width().min(body.height()) * 0.5).max(1.0));
         }
         let mut sheet = Glass::new(body, round, m);
         if self.aside.is_some() {

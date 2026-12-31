@@ -112,6 +112,9 @@ unsafe extern "system" fn style_proc(
     // SAFETY: this subclass lives on the window thread and retains no pointer.
     // Windows hands a valid STYLESTRUCT to WM_STYLECHANGING.
     unsafe {
+        if msg == WM_NCDESTROY {
+            let _ = RemoveWindowSubclass(h, Some(style_proc), id);
+        }
         let done = DefSubclassProc(h, msg, w, l);
         if msg == WM_STYLECHANGING && w.0 as i32 == GWL_EXSTYLE.0 && l.0 != 0 && OFF_TASKBAR.load(Ordering::Acquire) {
             let s = &mut *(l.0 as *mut STYLESTRUCT);
@@ -119,8 +122,6 @@ unsafe extern "system" fn style_proc(
         } else if msg == button_message() {
             NEW_BUTTON.store(true, Ordering::Release);
             if let Some(w) = BUTTON_WAKE.get() { w.wake(); }
-        } else if msg == WM_NCDESTROY {
-            let _ = RemoveWindowSubclass(h, Some(style_proc), id);
         }
         done
     }
