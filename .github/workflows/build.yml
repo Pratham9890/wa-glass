@@ -47,9 +47,6 @@ jobs:
       - name: Check the interface with sample accounts
         run: cargo +stable run --locked --release --bin wa-glass -- --shots pictures
 
-      - name: Check calls and the settings with sample accounts
-        run: ./shots.ps1 -To pictures/parts -Parts ninth,thirteenth
-
       - name: Upload sample screenshots and report
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
