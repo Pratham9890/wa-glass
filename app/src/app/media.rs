@@ -344,8 +344,8 @@ impl Pools {
                     }
                 }
                 Got::NoPicture(id) => _ = self.media.failed.insert(id),
-                Got::Saved(Ok(_)) => shell.say("Saved in Downloads"),
-                Got::Saved(Err(why)) => shell.say(why),
+                Got::Saved(Ok(_)) => { self.teller.sounds.play(crate::app::sounds::Cue::DownloadComplete); shell.say("Saved in Downloads"); }
+                Got::Saved(Err(why)) => { self.teller.sounds.play(crate::app::sounds::Cue::Error); shell.say(why); }
             }
             ctx.request_repaint();
         }

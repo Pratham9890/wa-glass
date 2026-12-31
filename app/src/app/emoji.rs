@@ -18,7 +18,7 @@ pub const STATUS: usize = usize::MAX - 1;
 
 #[derive(Default)]
 pub struct Emoji {
-    panel: Panel,
+    pub(super) panel: Panel,
     who: usize,
     /// The button it came out of, and where the writing field starts.
     home: Rect,

@@ -50,7 +50,7 @@ pub struct Make {
     wrong: String,
     jobs: Jobs<Got>,
     /// The menu of the button beside the field.
-    menu: Option<(usize, Response)>,
+    pub(super) menu: Option<(usize, Response)>,
     /// A contact is picked for this chat.
     pub card_for: Option<usize>,
     pub peek: Peek,

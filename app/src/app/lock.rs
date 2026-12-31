@@ -163,6 +163,7 @@ impl Pools {
         self.voice.stop();
         self.lock.forget();
         self.lock.on = true;
+        self.teller.sounds.play(crate::app::sounds::Cue::Locked);
         self.lock.panel.open(Rect::from_center_size(shell.body.center(), Vec2::splat(60.0)));
         self.sheets.focus = true;
         ctx.request_repaint();
@@ -243,10 +244,12 @@ impl Pools {
         if try_it && self.lock.on {
             if self.lock.try_it(ctx.time) {
                 self.lock.on = false;
+                self.teller.sounds.play(crate::app::sounds::Cue::Unlocked);
                 self.lock.used = Instant::now();
                 self.lock.panel.close();
                 self.dirty = true;
             } else {
+                self.teller.sounds.play(crate::app::sounds::Cue::Warning);
                 self.sheets.focus = true;
             }
             ctx.request_repaint();

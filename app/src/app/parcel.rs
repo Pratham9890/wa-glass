@@ -239,6 +239,7 @@ impl Pools {
         let name = path.file_name().map_or_else(|| "File".into(), |n| n.to_string_lossy().into_owned());
         p.items.push(Item { path: path.into(), name, size, photo, film: None, part: None, made: None, picture: None, page: None, base: None, edits: Edits::default() });
         p.at = p.items.len() - 1;
+        self.teller.sounds.play(crate::app::sounds::Cue::Attach);
         let end = end_of(path);
         if end == "pdf" {
             let path = path.to_path_buf();
