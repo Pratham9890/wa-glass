@@ -175,6 +175,48 @@ fn places(count: usize, body: Rect) -> (Vec<(Vec2, f32)>, f32) {
     (out, end)
 }
 
+/// Words on a color, and a post whose shape is not known yet, stand upright.
+const UPRIGHT: f32 = 0.72;
+
+/// The pools in the order they are open in, each in the shape of what it
+/// shows. The one that is used has the most room.
+fn frames(shapes: &[f32], focus: usize, room: Rect) -> Vec<Rect> {
+    const GAP: f32 = 14.0;
+    let shares: &[f32] = match shapes.len() {
+        0 | 1 => &[1.0],
+        2 => &[0.5605, 0.4395],
+        _ => &[0.3972, 0.3067, 0.2961],
+    };
+    let wide = room.width() - GAP * shapes.len().saturating_sub(1) as f32;
+    let mut next = 0;
+    let sizes: Vec<Vec2> = shapes
+        .iter()
+        .enumerate()
+        .map(|(n, shape)| {
+            let share = if n == focus || shares.len() == 1 {
+                shares[0]
+            } else {
+                next = (next + 1).min(shares.len() - 1);
+                shares[next]
+            };
+            let most = vec2(wide * share, room.height());
+            let s = contain(*shape, Rect::from_min_size(Vec2::ZERO, most)).size();
+            // The name and the buttons need some room, whatever the shape is.
+            vec2(s.x.max(most.x.min(240.0)), s.y.max(most.y.min(190.0))).round()
+        })
+        .collect();
+    let all = sizes.iter().map(|s| s.x).sum::<f32>() + GAP * shapes.len().saturating_sub(1) as f32;
+    let mut x = room.center().x - all * 0.5;
+    sizes
+        .into_iter()
+        .map(|s| {
+            let r = Rect::from_min_size(vec2(x, room.center().y - s.y * 0.5), s);
+            x += s.x + GAP;
+            r
+        })
+        .collect()
+}
+
 /// The part of a picture that fills a place, and how much of it that is.
 fn cover(shape: f32, r: Rect) -> (Rect, f32) {
     let place = r.width() / r.height().max(1.0);
@@ -292,6 +334,8 @@ impl Pools {
 
     /// Sends everybody to their places.
     fn board_places(&mut self, body: Rect, all: &[Poster], snap: bool) {
+        // What is open has the shape of what it shows, and changes with it.
+        let shapes: Vec<(PersonId, f32)> = self.board.open.iter().map(|w| (w.clone(), self.pool_shape(w))).collect();
         let me = self.me();
         let known = |b: &Board, w: &PersonId| b.order.contains(w);
         // New ones first, then yours, then what was seen, then the muted ones.
@@ -323,25 +367,9 @@ impl Pools {
         let [reply, _, yours] = Self::board_bars(body);
         let (on, some) = (b.on, !b.open.is_empty());
         let room = Rect { min: vec2(body.min.x + 22.0, body.min.y + 74.0), max: vec2(body.max.x - 22.0, body.max.y - 118.0) };
-        let shares: &[f32] = match b.open.len() {
-            0 | 1 => &[1.0],
-            2 => &[0.5605, 0.4395],
-            _ => &[0.3972, 0.3067, 0.2961],
-        };
-        let wide = if b.open.len() == 1 { (room.height() * 0.72).clamp(300.0, room.width() * 0.7) } else { room.width() - 14.0 * b.open.len().saturating_sub(1) as f32 };
-        let (mut x, mut next) = (if b.open.len() == 1 { room.center().x - wide * 0.5 } else { room.min.x }, 1);
-        let mut pools: Vec<(PersonId, Rect)> = Vec::new();
-        for w in &b.open {
-            let share = if b.focus.as_ref() == Some(w) || shares.len() == 1 {
-                shares[0]
-            } else {
-                next = (next + 1).min(shares.len());
-                shares[next - 1]
-            };
-            let w1 = (wide * share).round();
-            pools.push((w.clone(), Rect { min: vec2(x, room.min.y), max: vec2(x + w1, room.max.y) }));
-            x += w1 + 14.0;
-        }
+        let form: Vec<f32> = b.open.iter().map(|w| shapes.iter().find(|s| s.0 == *w).map_or(UPRIGHT, |s| s.1)).collect();
+        let focus = b.open.iter().position(|w| b.focus.as_ref() == Some(w)).unwrap_or(0);
+        let pools: Vec<(PersonId, Rect)> = b.open.iter().cloned().zip(frames(&form, focus, room)).collect();
         let row: Vec<PersonId> = b.order.iter().filter(|w| !b.open.contains(w)).cloned().collect();
         let (from, y) = (reply.max.x + 18.0, reply.center().y);
         let mut line = from;
@@ -377,6 +405,19 @@ impl Pools {
                 d.snap();
             }
         }
+    }
+
+    /// Width to height of the post that somebody's pool shows now.
+    fn pool_shape(&self, who: &str) -> f32 {
+        let plays = self.board.focus.as_deref() == Some(who) && self.look_at_whom(who);
+        if let Some((_, shape)) = self.look.film_now().filter(|_| plays) {
+            return shape;
+        }
+        let post = self.board.all.iter().find(|d| d.who == who).and_then(|d| {
+            let k = self.chat_of(STATUS)?;
+            Some(&self.chats[k].messages[self.chats[k].find(&d.id)?].m)
+        });
+        post.filter(|m| matches!(m.kind, Kind::Photo | Kind::Video)).map_or(UPRIGHT, |m| self.shape(m))
     }
 
     /// Draws the page.
@@ -629,7 +670,7 @@ impl Pools {
             self.look_at(&m, open, ui.ctx.time);
             let whole = ui.opacity;
             ui.opacity *= pic * lerp(1.0, 0.55, dim * (1.0 - u));
-            self.post_picture(ui, &m, inside, corner, u, focus, vec2(d.w.goal, d.h.goal));
+            self.post_picture(ui, &m, inside, corner, u, focus, open, vec2(d.w.goal, d.h.goal));
             ui.opacity = whole;
         }
         let (count, done) = (p.posts.len(), if open { n } else { p.new.unwrap_or(p.posts.len()) });
@@ -691,7 +732,7 @@ impl Pools {
     /// The picture, the film or the words of a post. `goal` is how large its
     /// place will be: text is set for that and does not change on the way.
     #[allow(clippy::too_many_arguments)]
-    fn post_picture(&mut self, ui: &mut Ui, m: &Message, r: Rect, corner: f32, u: f32, plays: bool, goal: Vec2) {
+    fn post_picture(&mut self, ui: &mut Ui, m: &Message, r: Rect, corner: f32, u: f32, plays: bool, open: bool, goal: Vec2) {
         // The next one comes in from the right.
         let come = if plays { self.look.comes() } else { 0.0 };
         let round = Corner::Circular(corner);
@@ -721,14 +762,15 @@ impl Pools {
         let film = if plays { self.look.film_now() } else { None };
         match film.or(self.pictures.get(&m.id).map(|i| (*i, self.shape(m)))) {
             Some((i, shape)) => {
-                let (uv, part) = cover(shape, r);
-                ui.painter().image(r, round, i, uv, Color::WHITE);
-                // One of another shape is shown whole, on itself.
-                let whole = if part < 0.97 { smoothstep(0.4, 1.0, u) } else { 0.0 };
+                // The glass is on its way to the shape of the picture, which
+                // fills it meanwhile. Only what is far too long or too high
+                // for a pool lies in it with something left beside it.
+                let far = open && cover(shape, Rect::from_min_size(Vec2::ZERO, goal)).1 < 0.97;
+                let whole = if far { smoothstep(0.4, 1.0, u) } else { 0.0 };
+                ui.painter().image(r, round, i, cover(shape, r).0, Color::white(1.0 - whole));
                 if whole > 0.01 {
                     let mut q = ui.painter();
-                    q.blur(r, round, 26.0 * whole);
-                    q.fill(r, round, Color::black(0.28 * whole));
+                    q.fill(r, round, DARK.alpha(0.6 * whole));
                     q.image(contain(shape, r), 0.0, i, rect(0.0, 0.0, 1.0, 1.0), Color::white(whole));
                 }
                 if come > 0.01 {
@@ -898,6 +940,22 @@ mod tests {
                     for (o, (q, z)) in all.iter().enumerate().skip(n + 1) {
                         assert!((*p - *q).length() > (s + z) * 0.5 + 6.0, "{n} and {o} of {count} touch in {w}");
                     }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn pools_have_the_shape_of_what_they_show() {
+        for (w, h) in [(856.0, 408.0), (1196.0, 628.0), (1876.0, 850.0)] {
+            let room = rect(22.0, 74.0, w, h);
+            for shapes in [&[1.78][..], &[0.5625], &[1.0], &[1.78, 0.5625], &[0.72, 1.78, 1.0]] {
+                let all = frames(shapes, 0, room);
+                for (n, (r, shape)) in all.iter().zip(shapes).enumerate() {
+                    assert!(r.min.x >= room.min.x - 1.0 && r.max.x <= room.max.x + 1.0 && r.min.y >= room.min.y - 1.0 && r.max.y <= room.max.y + 1.0, "{r:?}");
+                    assert!(n == 0 || r.min.x >= all[n - 1].max.x + 13.0, "{all:?}");
+                    let is = r.width() / r.height();
+                    assert!((is / shape - 1.0).abs() < 0.03 || r.width() <= 240.0 || r.height() <= 190.0, "{shape}: {r:?}");
                 }
             }
         }
