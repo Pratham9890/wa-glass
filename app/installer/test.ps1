@@ -10,12 +10,23 @@ param(
     [switch] $Standard
 )
 $ErrorActionPreference = 'Stop'
-$local = [Environment]::GetFolderPath('LocalApplicationData')
+# A new account started without Explorer may not have its shell folders yet.
+function Get-ProfileFolder([Environment+SpecialFolder] $Name) {
+    $path = [Environment]::GetFolderPath($Name, [Environment+SpecialFolderOption]::Create)
+    if (-not $path) { throw "Windows could not initialize $Name for $([Environment]::UserName)." }
+    return $path
+}
+$local = Get-ProfileFolder LocalApplicationData
+if ($Standard) {
+    # The parent runner's temporary directory may be inaccessible to this user.
+    $env:TEMP = $env:TMP = Join-Path $local 'Temp'
+    $null = [IO.Directory]::CreateDirectory($env:TEMP)
+}
 $app = Join-Path $local 'Programs\WA Glass'
 $installed = Join-Path $app 'wa-glass.exe'
 $data = Join-Path $local 'WA Glass'
-$menu = Join-Path ([Environment]::GetFolderPath('Programs')) 'WA Glass.lnk'
-$desktop = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'WA Glass.lnk'
+$menu = Join-Path (Get-ProfileFolder Programs) 'WA Glass.lnk'
+$desktop = Join-Path (Get-ProfileFolder DesktopDirectory) 'WA Glass.lnk'
 $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $toasts = 'HKCU:\Software\Classes\AppUserModelId\WA Glass'
 $order = "`"$installed`" --hidden"
