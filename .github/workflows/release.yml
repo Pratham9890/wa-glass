@@ -1,0 +1,87 @@
+name: Release
+
+# Makes a draft with everything that belongs to a release. Nobody sees it, and no app updates to it, until it is
+# published by hand on the page with the releases. See app/docs/updates.md.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+
+jobs:
+  draft:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: app
+    env:
+      INNO_URL: https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe
+      INNO_SHA256: a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Set up stable Rust
+        run: rustup update stable --no-self-update
+
+      - name: Set up Inno Setup
+        run: |
+          $file = "$env:RUNNER_TEMP\innosetup.exe"
+          Invoke-WebRequest $env:INNO_URL -OutFile $file
+          if ((Get-FileHash $file -Algorithm SHA256).Hash -ne $env:INNO_SHA256) { throw 'Inno Setup is not the file that was expected.' }
+          $p = Start-Process $file '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', "/DIR=`"$env:RUNNER_TEMP\inno`"" -Wait -PassThru
+          if ($p.ExitCode) { throw "Inno Setup ended with $($p.ExitCode)" }
+
+      - name: Test
+        run: cargo +stable test --locked --release --workspace --exclude rust-glass --lib --bins
+
+      - name: Build and pack
+        run: |
+          cargo +stable build --locked --release --bin wa-glass
+          if ($LASTEXITCODE) { throw 'It was not built.' }
+          $out = "$env:RUNNER_TEMP\release"
+          installer\package.ps1 -Compiler "$env:RUNNER_TEMP\inno\ISCC.exe" -Out $out
+          .\portable.ps1 -Exe target\release\wa-glass.exe -Out "$env:RUNNER_TEMP\portable"
+          Copy-Item "$env:RUNNER_TEMP\portable\*" $out
+          Copy-Item target\release\wa-glass.exe $out
+          $hash = (Get-FileHash "$out\wa-glass.exe" -Algorithm SHA256).Hash.ToLower()
+          [IO.File]::WriteAllText("$out\wa-glass.exe.sha256", "$hash *wa-glass.exe`n")
+
+      - name: Sign
+        env:
+          UPDATE_KEY: ${{ secrets.UPDATE_KEY }}
+        run: |
+          if (-not $env:UPDATE_KEY) { throw 'The repository has no secret UPDATE_KEY.' }
+          $key = "$env:RUNNER_TEMP\key.pem"
+          [IO.File]::WriteAllText($key, $env:UPDATE_KEY)
+          try {
+            $openssl = "$env:ProgramFiles\Git\usr\bin\openssl.exe"
+            & $openssl pkey -in $key -pubout -outform DER -out "$key.der"
+            $mine = -join ([IO.File]::ReadAllBytes("$key.der")[-32..-1] | ForEach-Object { $_.ToString('x2') })
+            if ($mine -ne (Get-Content art\update-key.txt).Trim()) { throw 'The secret is not the key that the app knows.' }
+            $setup = (Get-Item "$env:RUNNER_TEMP\release\*-Setup-x64.exe").FullName
+            updates\note.ps1 -Exe "$env:RUNNER_TEMP\release\wa-glass.exe" -Setup $setup -Key $key -Out "$env:RUNNER_TEMP\release\update.txt"
+          } finally { Remove-Item $key, "$key.der" -ErrorAction Ignore }
+
+      - name: Make the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          $log = (Get-Content -Raw CHANGELOG.md).Replace("`r`n", "`n")
+          $one = [regex]::Match($log, '(?ms)^## (\d+\.\d+\.\d+)[^\n]*\n(.*?)(?=^## |\z)')
+          $version = $one.Groups[1].Value
+          $news = "$env:RUNNER_TEMP\news.md"
+          [IO.File]::WriteAllText($news, "## What's new`n`n$($one.Groups[2].Value.Trim())`n`nFor 64-bit Windows 10 version 2004 or newer. Copies of 1.1.0 and newer update themselves. An unofficial app, not made by WhatsApp or Meta.`n")
+          $files = (Get-ChildItem "$env:RUNNER_TEMP\release" -File).FullName
+          gh release create "v$version" --draft --target $env:GITHUB_SHA --title "WA Glass $version for Windows" --notes-file $news @files
+          if ($LASTEXITCODE) { throw 'There is no draft.' }

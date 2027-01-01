@@ -31,6 +31,13 @@ pub struct Ring {
     t: Spring,
 }
 
+impl Ring {
+    /// Somebody calls right now.
+    pub fn rings(&self) -> bool {
+        self.on && self.call.is_some()
+    }
+}
+
 impl Pools {
     #[allow(clippy::too_many_arguments)]
     pub fn rings(&mut self, shell: &mut Shell, n: usize, who: PersonId, by: PersonId, id: String, video: bool, on: bool) {

@@ -780,7 +780,7 @@ use glass_kit::db::{Db, rusqlite::params};
 const SCHEMA: &str = "CREATE TABLE notes (id INTEGER PRIMARY KEY, text TEXT NOT NULL)";
 
 // In `new`:
-let db = Db::open(&shell.folder.join("notes.db"), 1, SCHEMA).expect("the database opens");
+let db = Db::open(&shell.folder.join("notes.db"), 1, SCHEMA, &[]).expect("the database opens");
 
 // Changes from the window do not wait:
 db.later(|c| c.execute("INSERT INTO notes (text) VALUES (?)", params!["Hello"]).map(drop));

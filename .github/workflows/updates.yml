@@ -1,0 +1,104 @@
+name: Updates
+
+# Builds two versions that look for updates on this machine, and really updates one to the other.
+on:
+  push:
+    paths:
+      - app/src/update.rs
+      - app/src/app/renew.rs
+      - app/src/store.rs
+      - app/kit/src/db.rs
+      - app/installer/**
+      - app/updates/**
+      - .github/workflows/updates.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: updates-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  updates:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: app
+    env:
+      INNO_URL: https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe
+      INNO_SHA256: a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c
+      WA_GLASS_UPDATE_SITE: http://127.0.0.1:8123
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Set up stable Rust
+        run: rustup update stable --no-self-update
+
+      - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
+        with:
+          workspaces: app
+
+      - name: Set up Inno Setup
+        run: |
+          $file = "$env:RUNNER_TEMP\innosetup.exe"
+          Invoke-WebRequest $env:INNO_URL -OutFile $file
+          if ((Get-FileHash $file -Algorithm SHA256).Hash -ne $env:INNO_SHA256) { throw 'Inno Setup is not the file that was expected.' }
+          $p = Start-Process $file '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', "/DIR=`"$env:RUNNER_TEMP\inno`"" -Wait -PassThru
+          if ($p.ExitCode) { throw "Inno Setup ended with $($p.ExitCode)" }
+
+      - name: Make a key for this test
+        shell: bash
+        run: |
+          openssl genpkey -algorithm ed25519 -out "$RUNNER_TEMP/key.pem"
+          openssl pkey -in "$RUNNER_TEMP/key.pem" -pubout -outform DER -out "$RUNNER_TEMP/key.der"
+          echo "WA_GLASS_UPDATE_KEY=$(tail -c 32 "$RUNNER_TEMP/key.der" | od -An -tx1 | tr -d ' \n')" >> "$GITHUB_ENV"
+
+      - name: Build this version
+        run: |
+          cargo +stable build --locked --release --bin wa-glass
+          if ($LASTEXITCODE) { throw 'It was not built.' }
+          installer\package.ps1 -Compiler "$env:RUNNER_TEMP\inno\ISCC.exe" -Out "$env:RUNNER_TEMP\old"
+          Copy-Item target\release\wa-glass.exe "$env:RUNNER_TEMP\old"
+
+      - name: Build a newer one that keeps its data in another way
+        run: |
+          function Edit($file, $from, $to) {
+            $text = [IO.File]::ReadAllText("$pwd\$file")
+            if ($text -notmatch $from) { throw "$file has no $from" }
+            [IO.File]::WriteAllText("$pwd\$file", ($text -replace $from, $to))
+          }
+          $was = [regex]::Match((Get-Content -Raw Cargo.toml), '(?m)^name = "wa-glass"\r?\nversion = "(\d+\.\d+\.\d+)"').Groups[1].Value
+          $v = [version] $was
+          $is = "$($v.Major).$($v.Minor).$($v.Build + 1)"
+          $dots = [regex]::Escape($was)
+          Edit Cargo.toml "(name = `"wa-glass`"\r?\nversion = )`"$dots`"" "`$1`"$is`""
+          Edit Cargo.lock "(name = `"wa-glass`"\r?\nversion = )`"$dots`"" "`$1`"$is`""
+          Edit art\exe.rc "`"$dots`"" "`"$is`""
+          Edit art\exe.rc $was.Replace('.', ',') $is.Replace('.', ',')
+          Edit CHANGELOG.md "(?m)^## $dots" "## $is (test)`n`n- A test.`n`n## $was"
+          Edit src\store.rs '(?m)^pub const VERSION: i64 = 1;' 'pub const VERSION: i64 = 2;'
+          Edit src\store.rs 'const STEPS: &\[Step\] = &\[\];' 'const STEPS: &[Step] = &[Step { to: 2, up: |t| t.execute_batch("ALTER TABLE chats RENAME COLUMN name TO title; ALTER TABLE chats ADD COLUMN name TEXT NOT NULL DEFAULT ''''; UPDATE chats SET name = title"), down: |t| t.execute_batch("ALTER TABLE chats DROP COLUMN name; ALTER TABLE chats RENAME COLUMN title TO name") }];'
+          cargo +stable build --locked --release --bin wa-glass
+          if ($LASTEXITCODE) { throw 'It was not built.' }
+          installer\package.ps1 -Compiler "$env:RUNNER_TEMP\inno\ISCC.exe" -Out "$env:RUNNER_TEMP\new"
+          Copy-Item target\release\wa-glass.exe "$env:RUNNER_TEMP\new"
+
+      - name: Keep the two versions, to try the test somewhere else
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: Two-versions-for-the-test
+          path: |
+            ${{ runner.temp }}/old
+            ${{ runner.temp }}/new
+            ${{ runner.temp }}/key.pem
+          retention-days: 2
+
+      - name: Update, go back, and try broken updates
+        timeout-minutes: 15
+        run: updates\test.ps1 -Old "$env:RUNNER_TEMP\old" -New "$env:RUNNER_TEMP\new" -Key "$env:RUNNER_TEMP\key.pem"

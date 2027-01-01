@@ -64,7 +64,7 @@ impl Place {
             Place::Sound => "Audio devices and camera",
             Place::Lock => "Password",
             Place::Glass => "The glass",
-            Place::Keys => "Keys and about",
+            Place::Keys => "Keys and updates",
         }
     }
     /// One of the four around you.
@@ -209,6 +209,8 @@ pub struct Pond {
     tell: tell::Tell,
     look: look::Look,
     pub keep: keep::Keep,
+    /// What is new in every version, and which one is looked at.
+    news: Option<(Vec<crate::update::Release>, usize)>,
 }
 
 /// What is in your hand.
@@ -242,6 +244,7 @@ impl Default for Pond {
             tell: Default::default(),
             look: Default::default(),
             keep: Default::default(),
+            news: None,
         }
     }
 }
@@ -568,6 +571,12 @@ fn water(p: &mut Painter, r: Rect, y: f32, still: bool, wave: impl Fn(f32) -> f3
 }
 
 impl Pools {
+    /// As if there were a version to go back to, for the pictures.
+    pub fn pond_news_sample(&mut self) {
+        let one = |version: &str, now: bool| crate::update::Release { version: version.into(), date: "March 2027".into(), news: vec!["Something that was made up to see how it looks, and long enough to need a second line in this place.".into(), "And one more.".into()], now, older: !now };
+        self.pond.news = Some((vec![one("1.2.0", true), one("1.1.0", false)], 1));
+    }
+
     /// Opens the settings, or one pool of them.
     pub fn pond_open(&mut self, page: Option<Place>) {
         if !self.pond.on {
@@ -611,6 +620,7 @@ impl Pools {
         let p = &mut self.pond;
         (p.map, p.grab) = (None, None);
         p.say.clear();
+        p.news = None;
         if let Some(to) = page {
             let d = &mut p.drops[to as usize];
             // The pool grows out of its drop.
@@ -709,6 +719,7 @@ impl Pools {
             let head = match page {
                 Place::Keep => self.keep_title(&pond),
                 Place::Tell if pond.tell.effects => "App sounds".into(),
+                Place::Keys if pond.news.is_some() => "What's new".into(),
                 _ => page.name().to_string(),
             };
             let from = b.at(64.0, 46.0);
@@ -725,7 +736,7 @@ impl Pools {
                 Place::Sound => self.sound_pool(&mut b, shell, &mut pond),
                 Place::Lock => self.lock_pool(&mut b, shell, &mut pond),
                 Place::Glass => self.glass_pool(&mut b, shell, &mut pond),
-                Place::Keys => self.keys_pool(&mut b, shell),
+                Place::Keys => self.keys_pool(&mut b, shell, &mut pond),
             };
             // What was set, or what went wrong.
             let said = if !self.sheets.wrong.is_empty() { self.sheets.wrong.clone() } else if pond.say.is_empty() { page.hint().to_string() } else { pond.say.clone() };
@@ -751,7 +762,10 @@ impl Pools {
         self.pond = pond;
         // One Escape is one step back.
         if self.pond.on && !self.login.panel.on && !self.look.panel.on && ctx.input.take_key(Key::Escape) {
-            if self.pond.page == Some(Place::Keep) && self.pond.keep.inside() {
+            if self.pond.page.is_some() && self.pond.news.is_some() {
+                self.pond.news = None;
+                self.pond.say.clear();
+            } else if self.pond.page == Some(Place::Keep) && self.pond.keep.inside() {
                 self.pond.keep.leave();
                 self.sheets.taken.clear();
             } else if self.pond.page.is_some() {

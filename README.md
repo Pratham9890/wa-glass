@@ -82,11 +82,15 @@ Use **64-bit Windows 10 version 2004 or newer, or Windows 11**. WA Glass is an i
 
 ### Updates and removal
 
-Quit from the tray before updating. Run the newer installer, or replace the portable program files while keeping your existing `Data\` folder. To move a portable copy, move the whole folder. It needs write access and will stop if it cannot save there.
+From version 1.1.0 on, WA Glass updates itself. It looks for a newer release on GitHub when it starts and once a day, and installs it when you press **Update ready** or quit. Your chats are backed up first and come back if anything goes wrong. In **Settings → Keys and updates** you can turn this off, read what is new and go back to an older version. The check sends nothing about you or your chats.
+
+Version 1.0.0 needs one last update by hand: quit it from the tray, then run the newer installer, or replace the portable program files while keeping your existing `Data\` folder.
+
+To move a portable copy, move the whole folder. It needs write access and will stop if it cannot save there.
 
 Uninstall through **Windows Settings → Apps**. Your chats and login remain on disk. To erase them, unlink the device on your phone first, then remove the corresponding data folder. Installed and standalone copies share that folder. Never share a used portable folder with another person.
 
-[Releases](https://github.com/Pratham9890/wa-glass/releases/latest) include SHA-256 checksums. Compare the output of `Get-FileHash .\wa-glass.exe` with its matching checksum to check the download. Updates are manual.
+[Releases](https://github.com/Pratham9890/wa-glass/releases/latest) include SHA-256 checksums. Compare the output of `Get-FileHash .\wa-glass.exe` with its matching checksum to check the download. Updates are signed, and the app refuses any that are not.
 
 ## Build or test
 

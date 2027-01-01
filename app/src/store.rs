@@ -7,13 +7,19 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use glass_kit::db::{Db, rusqlite};
+use glass_kit::db::{Db, Step, rusqlite};
 use rusqlite::{Connection, OptionalExtension, Row, named_params, params, params_from_iter};
 
 use crate::model::*;
 
-/// Bumped when the tables below change; the old file is then moved aside.
-const VERSION: i64 = 1;
+/// A new column only needs a line in `ADDED_COLUMNS`. For everything else raise
+/// this by one, write the way there into `STEPS`, and make the same change in
+/// `SCHEMA`, which new files begin with. People come from any older
+/// version at once, so a step that was released is never changed or removed.
+/// An update tries this on the real files before it counts, see `update.rs`.
+/// The way down is for people who go back to an older version of the app.
+pub const VERSION: i64 = 1;
+const STEPS: &[Step] = &[];
 
 /// The numbers of `Kind` and `Status` never follow the order of the enums.
 const SCHEMA: &str = "
@@ -245,10 +251,16 @@ pub struct PersonChange {
 }
 
 impl Store {
+    /// For an older version of the app, which knows the tables as `version`.
+    pub fn take_back(folder: &Path, version: i64) -> Result<(), String> {
+        let file = folder.join("messages.db");
+        if file.exists() { Db::take_back(&file, version, STEPS) } else { Ok(()) }
+    }
+
     /// Opens or makes `messages.db` in the folder of an account.
     pub fn open(folder: &Path) -> Result<Self, String> {
         std::fs::create_dir_all(folder).map_err(|e| format!("Can't make the folder of the account: {e}"))?;
-        let db = Db::open(&folder.join("messages.db"), VERSION, SCHEMA)?;
+        let db = Db::open(&folder.join("messages.db"), VERSION, SCHEMA, STEPS)?;
         // A file of an older app has the rows but not every column, and gets
         // what it misses here. Doing it twice changes nothing.
         db.ask(bring_up_to_date)?;

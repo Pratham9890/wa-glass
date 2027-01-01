@@ -72,6 +72,9 @@ var
   Before, Now: Int64;
 begin
   Result := True;
+  // The app itself goes back to this version, and has changed the database for it.
+  if ExpandConstant('{param:GOBACK|0}') = '1' then
+    Exit;
   if RegQueryStringValue(HKCU, Installed, 'DisplayVersion', Text) and StrToVersion(Text, Before) and
      StrToVersion('{#AppVersion}', Now) and (ComparePackedVersion(Before, Now) > 0) then
   begin

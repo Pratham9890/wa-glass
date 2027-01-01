@@ -321,7 +321,7 @@ glass_kit::secret::save(&path, "key") -> Result<(), String>     // encrypted by 
 glass_kit::secret::load(&path) -> Option<String>
 
 // Feature "sqlite"
-Db::open(&path, version, SCHEMA) -> Result<Db, String>
+Db::open(&path, version, SCHEMA, STEPS) -> Result<Db, String>   // a `Step` up and down for every version after the first
 db.later(|c| c.execute(...).map(drop))              // does not wait
 db.ask(|c| c.query_row(...)) -> Result<T, String>   // waits, so only in `new` or in a job
 
