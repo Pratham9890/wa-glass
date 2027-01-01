@@ -143,7 +143,7 @@ pub(crate) struct GlassInst {
 const RRECT: u32 = 0;
 const GLYPH: u32 = 1;
 const SPRITE: u32 = 2;
-const IMAGE: u32 = 3;
+pub(crate) const IMAGE: u32 = 3;
 const ARC: u32 = 4;
 const LINE: u32 = 5;
 pub(crate) const LIQUID: u32 = 7;

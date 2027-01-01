@@ -228,7 +228,9 @@ fn see(who: PersonId, from: Receiver<Sight>, lost: &async_channel::Sender<()>, a
                     if who.is_empty() {
                         aim.seen.picture(p.width, p.height);
                     }
-                    shared.seen.lock().unwrap().insert(who.clone(), live::turned(p, s.turn));
+                    // Turning takes a while: nobody waits for it at the lock.
+                    let p = live::turned(p, s.turn);
+                    shared.seen.lock().unwrap().insert(who.clone(), p);
                     tell.send(());
                 }
             }
