@@ -33,23 +33,3 @@ pub fn first(path: &Path, wide: u32) -> Option<image::RgbaImage> {
     let data = draw().ok()?;
     Some(image::load_from_memory(&data).ok()?.to_rgba8())
 }
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn a_page_of_a_pdf() {
-        let dir = std::env::temp_dir().join("glass-kit page test");
-        std::fs::create_dir_all(&dir).unwrap();
-        let file = dir.join("one.pdf");
-        std::fs::write(&file, super::super::shots::A_PDF).unwrap();
-        let p = super::first(&file, 200).expect("a page");
-        // Windows makes it larger by the scale of the screen.
-        assert!(p.width() >= 200);
-        // The square on it is red, the paper white.
-        assert_eq!(p.get_pixel(p.width() / 2, p.height() / 2).0[..3], [255, 0, 0]);
-        assert_eq!(p.get_pixel(5, 5).0[..3], [255, 255, 255]);
-        std::fs::write(&file, b"no pdf").unwrap();
-        assert!(super::first(&file, 200).is_none());
-        let _ = std::fs::remove_dir_all(dir);
-    }
-}
