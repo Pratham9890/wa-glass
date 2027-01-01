@@ -471,7 +471,7 @@ pub(crate) fn run<A: GlassApp>(dir: &str, size: (f32, f32), script: fn(&mut Shot
     let dir = PathBuf::from(dir);
     crate::win::test();
     let mut problems = Vec::new();
-    let mut made = 0;
+    let (mut made, mut check) = (0, None);
     let result = std::panic::catch_unwind(AssertUnwindSafe(|| -> Done {
         std::fs::create_dir_all(&dir).map_err(|e| format!("Can't make the folder {}: {e}", dir.display()))?;
         // The app starts with nothing saved, and never touches the real data.
@@ -491,7 +491,7 @@ pub(crate) fn run<A: GlassApp>(dir: &str, size: (f32, f32), script: fn(&mut Shot
             // How it looked when it went wrong.
             let _ = s.save("failed");
         }
-        (made, problems) = (s.n, std::mem::take(&mut s.problems));
+        (made, problems, check) = (s.n, std::mem::take(&mut s.problems), s.host.check.take());
         // The app lets go of its files first.
         drop(s);
         let _ = std::fs::remove_dir_all(&data);
@@ -508,6 +508,9 @@ pub(crate) fn run<A: GlassApp>(dir: &str, size: (f32, f32), script: fn(&mut Shot
     let mut report = format!("{made} pictures are in {}\n", dir.display());
     if let Some(e) = &error {
         report += &format!("STOPPED: {e}\n");
+    }
+    if let Some(c) = &check {
+        report += &format!("Drawn in part: {} frames, {:.0} % of the window each. Different in full: {}, the worst {:?}\n", c.parts, c.drawn / c.parts.max(1) as f64 * 100.0, c.wrong, c.worst);
     }
     if !problems.is_empty() {
         report += "Likely mistakes:\n";

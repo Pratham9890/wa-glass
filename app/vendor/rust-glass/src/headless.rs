@@ -23,6 +23,22 @@ pub struct Headless {
     /// Timings of the last frame.
     pub info: FrameInfo,
     peaks: Peaks,
+    /// With `RUST_GLASS_CHECK=1` every frame is also drawn in full, and has to
+    /// look the same. Says how many frames did not, and the first of them.
+    pub check: Option<Check>,
+}
+
+/// What [`Headless::check`] found.
+#[derive(Clone, Debug, Default)]
+pub struct Check {
+    /// Frames that were drawn in part.
+    pub parts: u32,
+    /// Those that looked different in full.
+    pub wrong: u32,
+    /// How much of the window the parts were, from 0 to 1, all together.
+    pub drawn: f64,
+    /// The time, how many pixels were off, by how much, and where.
+    pub worst: Option<(f64, u32, u8, [u32; 4])>,
 }
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -66,6 +82,7 @@ impl Headless {
             time: 0.0,
             info: FrameInfo::default(),
             peaks: Peaks::default(),
+            check: std::env::var_os("RUST_GLASS_CHECK").is_some_and(|v| v != "0").then(Check::default),
         })
     }
 
@@ -134,6 +151,9 @@ impl Headless {
         let stats = self.renderer.poll_stats();
         self.ctx.apply_stats(stats);
         self.info.gpu = self.renderer.frame_stats;
+        if self.check.is_some() && self.last_frame_partial() {
+            self.compare(place.as_ref());
+        }
         let last = FrameTimes {
             ui_ms: self.info.ui_ms,
             encode_ms: self.info.encode_ms,
@@ -142,6 +162,33 @@ impl Headless {
         };
         self.info.last = last;
         self.info.peak = self.peaks.add(self.time, last);
+    }
+
+    /// Draws the last frame again in full, and notes what is different.
+    fn compare(&mut self, place: Option<&crate::gpu::Place>) {
+        let part = self.pixels();
+        self.renderer.forget();
+        self.renderer.render(&self.ctx.paint.data, &self.view, self.size.0, self.size.1, place);
+        let whole = self.pixels();
+        let (mut off, mut most, mut at) = (0, 0, [u32::MAX, u32::MAX, 0, 0]);
+        for (i, (a, b)) in part.chunks_exact(4).zip(whole.chunks_exact(4)).enumerate() {
+            let by = a.iter().zip(b).map(|(a, b)| a.abs_diff(*b)).max().unwrap_or(0);
+            // Less than this nobody can see: blur is rounded in other places.
+            if by > 3 {
+                let (x, y) = (i as u32 % self.size.0, i as u32 / self.size.0);
+                (off, most) = (off + 1, by.max(most));
+                at = [at[0].min(x), at[1].min(y), at[2].max(x), at[3].max(y)];
+            }
+        }
+        let Some(c) = &mut self.check else { return };
+        c.parts += 1;
+        c.drawn += self.info.gpu.redrawn_px as f64 / (self.size.0 as f64 * self.size.1 as f64);
+        if off > 0 {
+            c.wrong += 1;
+            if c.worst.is_none_or(|w| off > w.1) {
+                c.worst = Some((self.time, off, most, at));
+            }
+        }
     }
 
     /// Runs frames of 1/60 second until nothing animates any more, for at most
