@@ -4,6 +4,7 @@
 use super::*;
 use crate::app::call::Notch;
 use crate::app::form;
+use crate::app::renew::Stage;
 use crate::app::list::What;
 use crate::app::lock::{AFTER, How};
 use crate::app::sheets::Page;
@@ -397,7 +398,16 @@ impl Pools {
 
     // ----- keys and about -----
 
-    pub(super) fn keys_pool(&mut self, b: &mut Board, shell: &mut Shell) -> bool {
+    pub(super) fn keys_pool(&mut self, b: &mut Board, shell: &mut Shell, pond: &mut Pond) -> bool {
+        // What the search for an update came to is said also on the page with the news.
+        let says = self.renew_says();
+        if !says.is_empty() {
+            pond.say = says;
+        }
+        if pond.news.is_some() {
+            self.news_pool(b, shell, pond);
+            return false;
+        }
         for (n, (key, what)) in KEYS.into_iter().enumerate() {
             let at = b.at(if n < 6 { 64.0 } else { 356.0 }, 88.0 + 28.0 * (n % 6) as f32);
             let l = b.ctx.text.layout(key, &TextStyle::new(b.size(12.0)).weight(Weight::Semibold));
@@ -429,6 +439,18 @@ impl Pools {
                 shell.settings.set("sidebar shortcut", letter.unwrap_or('-'));
             }
         }
+        let auto = self.renew.auto();
+        if b.chip_at("Update automatically", b.at(358.0, 303.0), 0.0, Some(auto)).0 {
+            pond.say = self.renew_choose(shell, !auto);
+        }
+        let ready = matches!(self.renew.stage, Stage::Ready(_));
+        if b.chip_at(if ready { "Restart to update" } else { "Check now" }, b.at(637.0, 303.0), 1.0, None).0 {
+            if ready {
+                self.renew_now(b.ctx, shell);
+            } else {
+                self.renew.look();
+            }
+        }
         let at = b.at(64.0, 268.0);
         b.words(concat!("WA Glass ", env!("CARGO_PKG_VERSION")), at, b.size(13.5), Weight::Semibold, Color::WHITE, 0.0);
         let at = b.at(64.0, 285.0);
@@ -442,10 +464,16 @@ impl Pools {
                 Err(_) => shell.say("The list couldn't be opened"),
             }
         }
+        let at = at + vec2(wide + b.px(18.0) + 12.0, 0.0);
+        let (hit, wide) = b.chip_at("What's new", at, 0.0, None);
+        if hit {
+            pond.news = Some((self.renew.log(), 0));
+            pond.say.clear();
+        }
         if !self.made_up {
             return false;
         }
-        let mut at = at + vec2(wide + b.px(30.0), 0.0);
+        let mut at = at + vec2(wide + b.px(18.0) + 12.0, 0.0);
         for (n, (name, on)) in [("Slow motion", self.slow), ("People write", self.alive), ("Show everything", self.show.is_some())].into_iter().enumerate() {
             let (hit, wide) = b.chip_at(name, at, 0.0, Some(on));
             at.x += wide + b.px(14.0);
@@ -466,5 +494,66 @@ impl Pools {
         }
         false
     }
-}
 
+    /// Every version at the left, what the chosen one brought at the right.
+    fn news_pool(&mut self, b: &mut Board, shell: &mut Shell, pond: &mut Pond) {
+        let Some((all, mut at)) = pond.news.take() else { return };
+        if b.chip_at("Done", b.at(595.0, 46.0), 1.0, None).0 {
+            pond.say.clear();
+            return;
+        }
+        let area = Rect { min: b.at(64.0, 92.0), max: b.at(190.0, 340.0) };
+        let row = b.px(26.0).max(34.0);
+        let (map, seen, live, layer, sounds) = (b.map, b.seen, b.live, b.layer, b.sounds.clone());
+        b.ui("versions", area, |ui| {
+            ui.spacing = 0.0;
+            ui.clip = ui.clip.intersect(area);
+            ScrollArea::new().id("versions").height(area.height()).show_rows(ui, row, all.len(), |ui, range| {
+                for n in range {
+                    let r = ui.allocate(vec2(area.width(), row));
+                    if !r.intersect(ui.clip).is_positive() {
+                        continue;
+                    }
+                    let mut list = Board { sounds: sounds.clone(), ctx: ui.ctx, layer, map, clip: ui.clip, seen, live, grab: &mut None, key: "versions" };
+                    if list.chip_at(&format!("Version {}", all[n].version), vec2(r.min.x + 8.0, r.center().y), 0.0, Some(n == at)).0 {
+                        at = n;
+                    }
+                }
+            });
+        });
+        let Some(one) = all.get(at) else { return };
+        let side = if one.older { 296.0 } else { 340.0 };
+        let area = Rect { min: b.at(212.0, 92.0), max: b.at(648.0, side) };
+        let (large, small) = (b.size(13.5), b.size(13.0));
+        b.ui("news", area, |ui| {
+            ui.clip = ui.clip.intersect(area);
+            ScrollArea::new().id("news").height(area.height()).fade(0.0, 12.0).show(ui, |ui| {
+                ui.spacing = 7.0;
+                let head = if one.now { format!("{}, this version", one.date) } else { one.date.clone() };
+                ui.styled_text(&head, TextStyle::new(large).weight(Weight::Semibold), Color::WHITE);
+                let wide = ui.available_width() - 30.0;
+                for line in &one.news {
+                    let style = TextStyle::new(small).wrap(wide);
+                    let l = ui.layout_text(line, &style);
+                    let r = ui.allocate(vec2(wide + 14.0, l.size.y));
+                    let dot = Rect::from_center_size(vec2(r.min.x + 3.0, r.min.y + small * 0.66), Vec2::splat(4.0));
+                    ui.painter().fill(dot, Corner::Capsule, Color::white(0.6));
+                    ui.painter().text(r.min + vec2(14.0, 0.0), &l, Color::white(0.88));
+                    if let Some(n) = ui.access(Id::new(("news", line)), Role::Label, r) {
+                        n.label(line);
+                    }
+                }
+            });
+        });
+        if one.older {
+            let r = Rect { min: b.at(212.0, 307.0), max: b.at(460.0, 334.0) };
+            if b.ctx.input.pointer.is_some_and(|p| r.contains(p)) && b.live && self.renew_says().is_empty() {
+                pond.say = "Your chats come along. Automatic updates are turned off.".into();
+            }
+            if b.held(&one.version, r, &format!("Hold to go back to version {}", one.version)) {
+                self.renew_back(shell, one.version.clone());
+            }
+        }
+        pond.news = Some((all, at));
+    }
+}

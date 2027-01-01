@@ -47,6 +47,8 @@ rust-glass, no web page. Notes for whoever works on it next, human or AI.
   `portable-check.ps1` tries it, both used by `.github/workflows/portable.yml`.
 - `src/quality.rs`: how good your picture in a call is: when one is due, bits and size, what was measured. Only arithmetic. `link/talk.rs`
   tells it what the others report, `gear.rs` codes like that. Calls of several people are never adapted.
+- `src/update.rs`: newer versions, and older ones: fetched, checked, put in place, undone. `src/app/renew.rs` is what the window shows of it.
+  Read `docs/updates.md` before you change how data is kept. `CHANGELOG.md` is what the app shows as "What's new".
 - `src/notify.rs`: which messages Windows tells about.
 - `src/shots.rs`: uses the app by script and saves pictures. Change it together with the app.
 - `kit/`: the window, live desktop, cards, viewer, motion, jobs, saving, and `ogg`, `sound`, `film`, `live` for voice

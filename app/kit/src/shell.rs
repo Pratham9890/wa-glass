@@ -44,6 +44,12 @@ pub trait GlassApp: Sized + 'static {
     const SIZE: (f32, f32) = (1240.0, 820.0);
     const LEAST: (f32, f32) = (900.0, 600.0);
 
+    /// The app is about to open, and no other copy of it uses its data. With
+    /// `false` it ends without a window.
+    fn opening(_folder: &Path) -> bool {
+        true
+    }
+
     /// Runs once, before the first frame. Start slow things in a
     /// [`Job`](crate::jobs::Jobs) here.
     fn new(ctx: &mut Context, shell: &mut Shell) -> Self;
@@ -1039,6 +1045,9 @@ pub fn start<A: GlassApp>(icon: &[u8], script: fn(&mut Shots<A>) -> Result<(), S
         } else if !win::only_one(&title) {
             return;
         }
+    }
+    if !A::opening(&folder) {
+        return;
     }
     let icon = image::load_from_memory(icon).ok().map(|i| {
         let i = i.to_rgba8();

@@ -7,10 +7,10 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HWND};
+use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HWND, WAIT_OBJECT_0};
 use windows::Win32::System::Com::*;
 use windows::Win32::System::Power::*;
-use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::System::Threading::{CreateMutexW, OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -216,6 +216,19 @@ pub fn only_one(name: &str) -> bool {
         }
         bring(name);
         false
+    }
+}
+
+/// Waits until the program with this number has ended. `false` if it still runs
+/// after `most`.
+pub fn ended(pid: u32, most: std::time::Duration) -> bool {
+    // SAFETY: the handle is closed here, once.
+    unsafe {
+        // One that can't be found has ended.
+        let Ok(h) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) else { return true };
+        let done = WaitForSingleObject(h, most.as_millis() as u32) == WAIT_OBJECT_0;
+        let _ = CloseHandle(h);
+        done
     }
 }
 

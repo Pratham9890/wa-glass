@@ -42,6 +42,7 @@ mod piece;
 mod pins;
 pub mod pond;
 pub mod react;
+pub mod renew;
 mod ring;
 pub mod round;
 pub mod sheets;
@@ -185,6 +186,7 @@ pub struct Pools {
     pub hand: hand::Hand,
     round: round::Round,
     pub teller: tell::Teller,
+    pub renew: renew::Renew,
     /// Deleted here, but it can still be undone.
     deleted: Option<change::Deleted>,
     /// The same for whole chats.
@@ -320,6 +322,11 @@ enum Act {
 impl GlassApp for Pools {
     const NAME: &'static str = "WA Glass";
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
+
+    fn opening(folder: &std::path::Path) -> bool {
+        crate::update::opening(folder)
+    }
+
     const OWN_SETTINGS: bool = true;
 
     fn new(ctx: &mut Context, shell: &mut Shell) -> Self {
@@ -415,6 +422,7 @@ impl GlassApp for Pools {
             hand: Default::default(),
             round: round::Round::new(ctx),
             teller: tell::Teller::new(ctx, shell),
+            renew: renew::Renew::new(ctx, shell),
             deleted: None,
             wiped: None,
             mention: Default::default(),
@@ -491,6 +499,7 @@ impl GlassApp for Pools {
         }
         self.hear(ctx, shell);
         self.tell_on(ctx, shell);
+        self.renew_on(ctx, shell);
         self.media_came(ctx, shell);
         self.parcel_came(ctx, shell);
         self.undo(ctx, shell);
@@ -546,6 +555,7 @@ impl GlassApp for Pools {
         self.drops(ctx, shell, layer);
         self.cheers(ctx, layer);
         self.bars(ctx, shell, layer);
+        self.renew_button(ctx, shell);
         if set || (ctx.input.modifiers.command && ctx.input.key(Key::Char(',')) && self.photo.is_none() && !shell.side_there()) {
             if self.pond.on { self.pond_close() } else { self.pond_open(None) }
             ctx.request_repaint();

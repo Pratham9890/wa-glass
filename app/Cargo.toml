@@ -12,7 +12,7 @@ repository = "https://github.com/MasterKPG/rust-glass"
 
 [package]
 name = "wa-glass"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2024"
 publish = false
 
@@ -30,6 +30,8 @@ async-channel = "2"
 async-trait = "0.1"
 # Sticker packs come as zip files.
 flate2 = "1"
+# Only for checking who made an update. The connection uses it too.
+ring = "0.17"
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 
 [profile.release]

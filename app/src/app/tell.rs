@@ -83,6 +83,7 @@ pub struct Teller {
     badge: u32,
     ready: bool,
     quit: Arc<AtomicBool>,
+    left: bool,
     hidden: bool,
     /// Side mode: neither in the taskbar nor in Alt+Tab, but beside the clock.
     pub off_taskbar: bool,
@@ -111,6 +112,7 @@ impl Teller {
             badge: 0,
             ready: false,
             quit: Arc::default(),
+            left: false,
             hidden: false,
             off_taskbar: false,
             tray: false,
@@ -118,6 +120,16 @@ impl Teller {
             waker: ctx.waker(),
             go: None,
         }
+    }
+
+    /// Only beside the clock, without a window.
+    pub(super) fn hidden(&self) -> bool {
+        self.hidden
+    }
+
+    /// The app ends with the next frame.
+    pub(super) fn quit(&self) {
+        self.quit.store(true, SeqCst);
     }
 }
 
@@ -211,6 +223,10 @@ impl Pools {
     pub(super) fn tell_on(&mut self, ctx: &mut Context, shell: &mut Shell) {
         self.tray_ready(ctx, shell);
         if self.teller.quit.load(SeqCst) {
+            // This way out asks nobody, so what closing the window does is done here.
+            if !std::mem::replace(&mut self.teller.left, true) {
+                self.leave();
+            }
             ctx.host_commands.push(HostCommand::Close);
             return;
         }

@@ -66,6 +66,9 @@ fn threads() -> &'static Runtime {
     ALL.get_or_init(|| tokio::runtime::Builder::new_multi_thread().worker_threads(3).thread_name("connection").enable_all().build().expect("threads"))
 }
 
+/// Said when WhatsApp no longer talks to this version.
+pub const OUTDATED: &str = "WhatsApp needs a newer version of WA Glass. Look for it in Settings, Keys and updates.";
+
 /// The window's end of one connection.
 pub struct Link {
     ask: UnboundedSender<Ask>,
@@ -408,6 +411,11 @@ impl InboundDurabilityHook for Keeper {
 
 /// Keeps one account connected until it is stopped.
 async fn run(me: Arc<Inner>, mut asked: UnboundedReceiver<Ask>) {
+    // After an update it only connects once the new version has shown that it
+    // works: a login that went on can't be taken back to an older copy.
+    while glass_kit::place::trial() {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     let (out, waiting) = unbounded_channel();
     // What was not sent the last time goes first.
     let old = me.store.waiting().unwrap_or_default();
@@ -582,6 +590,24 @@ fn can_wait(ask: &Ask) -> bool {
             | Ask::NewTimer(_)
             | Ask::KeepArchived(_)
     )
+}
+
+/// How whatsapp-rust keeps the login. Raised by one when a newer version of it
+/// changes its tables, because it can't take that back: nobody can then go
+/// back to an older WA Glass without linking again.
+pub const LOGIN: u32 = 1;
+#[cfg(test)]
+const LOGIN_OF: &str = "0.9.0";
+
+/// Brings the login of an account to what this version needs, without a
+/// connection.
+pub fn bring(folder: &Path) -> Result<(), String> {
+    let file = folder.join("session.db");
+    if !file.exists() {
+        return Ok(());
+    }
+    let file = file.to_str().ok_or("The folder of this account has a strange name")?.to_string();
+    threads().block_on(async move { SqliteStore::open(&file).await.map(drop).map_err(|e| format!("The login can't be opened: {}", hide_numbers(&e.to_string()))) })
 }
 
 async fn build(me: &Arc<Inner>, phone: Option<String>) -> Result<Bot, String> {
@@ -1017,7 +1043,7 @@ impl Inner {
                 let hours = b.expire.as_secs().div_ceil(3600);
                 self.say(News::Login(Login::Failed(format!("WhatsApp has blocked this account for {hours} hours. Don't try again before that."))));
             }
-            Event::ClientOutdated(_) => self.say(News::Login(Login::Failed("WhatsApp wants a newer version of this app.".into()))),
+            Event::ClientOutdated(_) => self.say(News::Login(Login::Failed(OUTDATED.into()))),
             Event::StreamReplaced(_) => self.say(News::Login(Login::Failed("This account was opened by another copy of this app.".into()))),
             Event::HistorySync(h) => self.history(h, client).await,
             Event::Receipt(r) => self.receipt(r, client).await,
@@ -2333,6 +2359,12 @@ pub fn person_of(id: &str) -> Person {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn somebody_looked_at_how_the_login_is_kept() {
+        let asked = format!("whatsapp-rust = {{ version = \"={LOGIN_OF}\"");
+        assert!(include_str!("../Cargo.toml").contains(&asked), "Does this version of whatsapp-rust change the tables of the login? Then raise LOGIN. Set LOGIN_OF in any case.");
+    }
 
     #[test]
     fn only_the_latest_live_sync_can_finish_login() {

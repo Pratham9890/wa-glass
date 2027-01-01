@@ -231,7 +231,7 @@ impl Pools {
 
     pub(super) fn bind_sidebar(&mut self, ctx: &Context, shell: &mut Shell, key: Option<char>) -> bool {
         if !self.made_up && !shell.testing && !glass_kit::win::shortcut(shell.window, self.side.shortcut, key, ctx.waker()) {
-            shell.say("Shortcut unavailable. Choose another letter in Keys and about.");
+            shell.say("Shortcut unavailable. Choose another letter in Keys and updates.");
             return false;
         }
         self.side.shortcut = key;

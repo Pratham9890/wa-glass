@@ -761,6 +761,9 @@ impl Pools {
                         _ => {}
                     }
                 }
+                if self.renew.auto() && matches!(&l, Login::Failed(why) if why == crate::link::OUTDATED) {
+                    self.renew.look();
+                }
                 self.office.all[n].info.login = l;
                 if online && let Some(link) = &self.office.all[n].link {
                     link.ask(Ask::Here(self.office.front));
@@ -1139,6 +1142,7 @@ impl Pools {
         for l in self.office.all.iter().filter_map(|a| a.link.as_ref()) {
             l.ask(Ask::Stop);
         }
+        self.renew.quits();
     }
 }
 

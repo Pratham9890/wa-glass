@@ -32,6 +32,8 @@ MSIX becomes worth another look once there is a certificate or a place in the Mi
 
 ## A new version
 
+See [updates.md](updates.md) for how a release is made.
+
 Change the version in `Cargo.toml` and in `art/exe.rc` (four places), and run `licenses.py` if packages changed. `package.ps1`
 stops when they don't fit together. Never change `AppGuid` in the script: Windows would list two apps.
 

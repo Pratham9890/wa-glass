@@ -16,6 +16,18 @@ pub const MARKER: &str = "portable.marker";
 pub const DATA: &str = "Data";
 
 static PORTABLE: AtomicBool = AtomicBool::new(false);
+static TRIAL: AtomicBool = AtomicBool::new(false);
+
+/// This is the first start after an update, and it is not sure yet that the new
+/// version works. Nothing that can't be taken back may happen until then, such
+/// as talking to a server.
+pub fn trial() -> bool {
+    TRIAL.load(Ordering::SeqCst)
+}
+
+pub fn set_trial(on: bool) {
+    TRIAL.store(on, Ordering::SeqCst);
+}
 
 /// The app keeps everything beside its exe. Known once the app starts.
 pub fn portable() -> bool {
