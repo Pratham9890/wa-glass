@@ -4,7 +4,7 @@ use super::*;
 use crate::model::{Call, Channel, Ended, GroupChange, GroupInfo, Member, STATUS, Vote, Yourself};
 use whatsapp_rust::wacore::iq::privacy::{PrivacyCategory, PrivacyValue};
 use whatsapp_rust::wacore::poll::compute_option_hash;
-use whatsapp_rust::{GroupCreateOptions, GroupDescription, GroupParticipantOptions, GroupSubject, MemberAddMode, MembershipApprovalMode};
+use whatsapp_rust::{GroupCreateOptions, GroupDescription, GroupParticipantOptions, GroupSubject, IqError, MemberAddMode, MembershipApprovalMode};
 
 /// A status post is gone after this many milliseconds.
 pub const DAY: i64 = 24 * 3_600_000;
@@ -15,6 +15,16 @@ const FACE: u32 = 640;
 
 fn no(what: &str) -> News {
     News::Problem(format!("WhatsApp didn't accept that{what}"))
+}
+/// Why WhatsApp did not change something, without anything private.
+fn why_not(e: &IqError) -> String {
+    match e {
+        IqError::ServerError { code: 429, .. } => "Too many changes at once. Try again in a few minutes".into(),
+        IqError::ServerError { code, .. } => format!("WhatsApp didn't accept that (error {code})"),
+        IqError::Timeout => "WhatsApp didn't answer. Try again in a moment".into(),
+        IqError::NotConnected | IqError::Socket(_) | IqError::Disconnected(_) => "The connection was lost. Try again in a moment".into(),
+        _ => "That couldn't be changed. Try again in a moment".into(),
+    }
 }
 const ADMINS: &str = ". Only admins can do that in this group.";
 
@@ -300,8 +310,10 @@ impl Inner {
 
     pub(super) async fn set_privacy(&self, client: &Client, what: String, value: String) {
         let (what, value) = (PrivacyCategory::from(what.as_str()), PrivacyValue::from(value.as_str()));
-        if !what.is_valid_value(&value) || client.set_privacy_setting(what, value).await.is_err() {
+        if !what.is_valid_value(&value) {
             self.say(no(""));
+        } else if let Err(e) = client.set_privacy_setting(what, value).await {
+            self.say(News::Problem(why_not(&e)));
         }
         self.privacy(client).await;
     }

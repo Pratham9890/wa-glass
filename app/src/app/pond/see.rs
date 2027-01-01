@@ -315,9 +315,9 @@ impl Pools {
             }
             if !self.privacy_is("defense").is_empty() {
                 let on = self.privacy_is("defense") == "on_standard";
-                if b.chip("Strict protection", 652.0, 335.0, 1.0, on) {
-                    self.privacy_set("defense", if on { "off" } else { "on_standard" });
-                    pond.say = if on { "Strict protection is off" } else { "People you don't know can barely reach you" }.into();
+                // WhatsApp takes this one only from the phone.
+                if b.chip("Strict account settings", 652.0, 335.0, 1.0, on) {
+                    pond.say = if on { "On. Only your phone can turn this off" } else { "Off. Only your phone can turn this on" }.into();
                 }
             }
         }
