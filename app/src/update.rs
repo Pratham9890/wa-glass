@@ -312,19 +312,19 @@ fn call_helper(o: &Order) -> Result<(), String> {
 /// app opens again, if it is to `reopen`. `older`: what waits is the older
 /// version from [`look_back`].
 pub fn install(folder: &Path, reopen: bool, older: bool) -> Result<(), String> {
-    put(folder, waiting(folder, older).ok_or("The update isn't complete. It is fetched again later.")?, reopen, older)
+    hand_over(folder, waiting(folder, older).ok_or("The update isn't complete. It is fetched again later.")?, reopen, older)
 }
 
 /// The app ends: puts in place what is here. `found`: a search of this run
 /// found it, so it may be one that did not work before.
 pub fn quits(folder: &Path, found: bool) {
     if let Some(note) = if found { waiting(folder, false) } else { ready(folder) } {
-        let _ = put(folder, note, false, false);
+        let _ = hand_over(folder, note, false, false);
     }
 }
 
 /// [`install`] with an update that was checked already.
-fn put(folder: &Path, note: Note, reopen: bool, older: bool) -> Result<(), String> {
+fn hand_over(folder: &Path, note: Note, reopen: bool, older: bool) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     std::fs::copy(&exe, updates(folder).join(HELPER)).map_err(|e| format!("The update can't start: {e}"))?;
     let setup = installed(&exe);
@@ -356,7 +356,7 @@ pub fn opening(folder: &Path) -> bool {
     }
     // The PC was shut down before it could be put in place.
     let auto = wanted(&glass_kit::store::Settings::open(folder));
-    if auto && let Some(note) = ready(folder) && put(folder, note, true, false).is_ok() {
+    if auto && let Some(note) = ready(folder) && hand_over(folder, note, true, false).is_ok() {
         return false;
     }
     for old in [HELPER, "trial", "reopen", "started", "brought", "fetched.part"] {
