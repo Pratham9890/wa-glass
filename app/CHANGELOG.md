@@ -3,6 +3,10 @@
 The app shows this list in Settings, Keys and updates, What's new. A release takes its words from here.
 The newest version stands first. Its number has to be the one in `Cargo.toml`.
 
+## 1.1.1 (January 2027)
+
+- WA Glass shows in normal screenshots. The button that froze the glass for them is gone.
+
 ## 1.1.0 (January 2027)
 
 - WA Glass updates itself. An update that goes wrong is undone, and your chats stay as they were. You can turn this off.

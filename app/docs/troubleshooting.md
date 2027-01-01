@@ -56,9 +56,9 @@ A crate you add should not need C code or a build script. Look for pure Rust one
 | It looks frosted, not liquid | Too much blur, too little bend | `Tune::default()` |
 | Muddy, milky buttons | Glass on glass | Flat `small_button` and `quiet` in bars |
 | Color gradient instead of the desktop | Windows too old, remote desktop, or it just started | See `glass.md`, Limits |
-| Endless mirror, or the glass shows the app itself | The window is not hidden from capture | `Capture::start` has to run with the right window handle |
+| Endless mirror, or the glass shows the app itself | The window is not hidden from desktop duplication | `Capture::start` has to run with the right window handle |
 | Black behind the glass | A video with copy protection, or a game in full screen | Can't be changed |
-| The window is missing in a screenshot | It hides itself | Settings, Glass, "Freeze for a screenshot" |
+| The window is missing in a recording | The recorder uses desktop duplication, like the glass | Choose Windows Graphics Capture in the recorder |
 | Glass stays light after switching to dark | It turns slowly on purpose. If it never does, the id of the glass changes | A fixed id |
 | Text can't be read over a white desktop | No plate, or colored text | `state.plate`, `section`, `surface.text_color()`, `tune.dim` 0.55 |
 | Red text can't be read | Red on glass never can | White on `look::WARN` |

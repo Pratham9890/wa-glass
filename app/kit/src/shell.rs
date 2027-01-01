@@ -156,7 +156,6 @@ pub struct Shell {
     pulls: Vec<(Vec2, f32)>,
     desktop: Option<Desktop>,
     capture: Option<Capture>,
-    freeze: bool,
     place: Option<WindowPlace>,
     sizes: Option<(i8, i8)>,
     page: usize,
@@ -211,7 +210,6 @@ impl Shell {
             pulls: Vec::new(),
             desktop: None,
             capture: None,
-            freeze: false,
             sizes: None,
             page: 0,
             note: None,
@@ -269,7 +267,7 @@ impl Shell {
 
     /// Whether there is a picture of the desktop to cut glass out of.
     pub fn sees(&self) -> bool {
-        self.desktop.is_some() && !self.freeze
+        self.desktop.is_some()
     }
 
     /// Leaves the window. Returns whether that is possible: without a picture
@@ -477,17 +475,6 @@ impl Shell {
         changed
     }
 
-    /// Holds the last picture of the desktop, and lets screenshots see the
-    /// window, which is hidden from them otherwise.
-    pub fn freeze(&mut self, on: bool) {
-        if self.freeze != on {
-            self.freeze = on;
-            if let Some(c) = &self.capture {
-                c.freeze(on);
-            }
-        }
-    }
-
     // ----- what the window does by itself -----
 
     /// Takes new parts of the desktop.
@@ -671,7 +658,6 @@ impl Shell {
     /// How the glass looks, to choose.
     pub fn glass_settings(&mut self, ui: &mut Ui) {
         let before = self.tune.clone();
-        let mut freeze = self.freeze;
         let tune = &mut self.tune;
         ui.spacing = 3.0;
         ui.space(6.0);
@@ -692,7 +678,6 @@ impl Shell {
         value_row(ui, "Shadow", &mut tune.shadow, 0.0..=0.8);
         ui.space(6.0);
         ui.spacing = 8.0;
-        ui.toggle(&mut freeze, "Freeze for a screenshot");
         if small_button(ui, Id::new("reset glass"), "Reset", false).clicked {
             *tune = Tune::default();
         }
@@ -703,7 +688,6 @@ impl Shell {
         if self.tune != before {
             self.settings.set("glass", self.tune.write());
         }
-        self.freeze(freeze);
     }
 
     fn toast(&mut self, ctx: &mut Context) {

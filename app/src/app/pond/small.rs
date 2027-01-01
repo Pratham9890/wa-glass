@@ -368,16 +368,9 @@ impl Pools {
             b.name(name, at + vec2(0.0, below), Color::white(0.92), 0.5);
         }
         let at = b.at(74.0, 335.0);
-        let (reset, wide) = b.chip_at("Reset", at, 0.0, None);
-        if reset {
+        if b.chip_at("Reset", at, 0.0, None).0 {
             shell.tune = Default::default();
             pond.say = "Reset".into();
-        }
-        let on = b.ctx.get::<bool>(Id::new("glass frozen"));
-        let at = at + vec2(wide + b.px(26.0), 0.0);
-        if b.chip_at("Freeze for a screenshot", at, 0.0, Some(on)).0 {
-            b.ctx.set(Id::new("glass frozen"), !on);
-            shell.freeze(!on);
         }
         let rate = if shell.info.interval_ms > 0.0 { 1000.0 / shell.info.interval_ms } else { 0.0 };
         let gpu = shell.info.gpu.gpu_ms.map_or(String::new(), |ms| format!(", graphics card {ms:.1} ms"));
