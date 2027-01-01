@@ -306,7 +306,10 @@ pub enum CallDo {
 /// How a call was over.
 #[derive(Clone, PartialEq, Debug)]
 pub enum How {
+    /// The others ended it after you talked.
     Talked,
+    /// The connection broke while you talked.
+    Lost,
     /// You ended it before anybody was there.
     You,
     Refused,
