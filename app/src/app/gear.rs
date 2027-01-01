@@ -224,6 +224,7 @@ fn see(who: PersonId, from: Receiver<Sight>, lost: &async_channel::Sender<()>, a
         }
         match seer.as_mut().map(|e| e.see(&s.code, s.at)) {
             Some(Ok(all)) => {
+                eprintln!("SEEN at {:.2} code {} gave {}", s.at, s.code.len(), all.len());
                 if let Some(p) = all.into_iter().next_back() {
                     if who.is_empty() {
                         aim.seen.picture(p.width, p.height);
@@ -235,6 +236,7 @@ fn see(who: PersonId, from: Receiver<Sight>, lost: &async_channel::Sender<()>, a
                 }
             }
             _ => {
+                eprintln!("SEEN at {:.2} FAILED", s.at);
                 (seer, ready) = (None, false);
                 ask();
             }

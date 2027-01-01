@@ -1,0 +1,33 @@
+name: Gap
+on: push
+permissions:
+  contents: read
+jobs:
+  gap:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: rustup update stable --no-self-update
+      - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
+        with:
+          workspaces: app
+      - name: Many times
+        run: |
+          cargo +stable test --locked --release -p wa-glass --bin wa-glass --no-run
+          $exe = Get-ChildItem target -Recurse -Filter 'wa_glass-*.exe' | Sort-Object LastWriteTime | Select-Object -Last 1
+          if (-not $exe) { $exe = Get-ChildItem target -Recurse -Filter 'wa-glass-*.exe' | Sort-Object LastWriteTime | Select-Object -Last 1 }
+          $exe.FullName
+          $bad = 0
+          foreach ($n in 1..30) {
+            $out = & $exe.FullName 2>&1 | ForEach-Object { "$_" }
+            if ($LASTEXITCODE) { $bad++; "RESULT run $n"; $i = ($out | Select-String -SimpleMatch 'after_a_gap' | Select-Object -First 1).LineNumber; $out | Select-String 'SEEN|left:|right:|FAILED|panicked' | ForEach-Object { "RESULT   $_" } }
+          }
+          "RESULT all together: $bad of 30"
+          foreach ($n in 1..30) { $o = & $exe.FullName after_a_gap 2>&1; if ($LASTEXITCODE) { $alone++ } }
+          "RESULT alone: $([int]$alone) of 30"
+          exit 0
