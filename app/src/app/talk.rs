@@ -95,6 +95,12 @@ pub struct Chat {
     /// What the name is on a drop.
     pub short: String,
     pub faces: Vec<Face>,
+    /// The picture a group has of its own.
+    pub photo: Option<ImageId>,
+    /// How many of `faces` are people, and not only letters.
+    pub known: usize,
+    /// Who wrote last in a group, before its messages are read.
+    pub senders: Vec<PersonId>,
     pub messages: Vec<Line>,
     pub have: Have,
     pub older: Older,
@@ -119,14 +125,15 @@ pub struct Chat {
 }
 
 impl Chat {
-    pub fn new(row: ChatRow, people: &HashMap<PersonId, Person>, faces: &HashMap<PersonId, ImageId>) -> Self {
+    pub fn new(row: ChatRow, people: &HashMap<PersonId, Person>, faces: &HashMap<PersonId, ImageId>, me: &str) -> Self {
         let mut c = Self { row, ..Default::default() };
-        c.refresh(people, faces);
+        c.refresh(people, faces, me);
         c
     }
 
-    /// The name and faces again, after a person changed.
-    pub fn refresh(&mut self, people: &HashMap<PersonId, Person>, images: &HashMap<PersonId, ImageId>) {
+    /// The name and faces again, after a person changed. `me` is not shown
+    /// among the people of a group.
+    pub fn refresh(&mut self, people: &HashMap<PersonId, Person>, images: &HashMap<PersonId, ImageId>, me: &str) {
         let id = &self.row.id;
         self.name = if self.group() {
             if self.row.name.is_empty() { "Group".into() } else { self.row.name.clone() }
@@ -140,6 +147,7 @@ impl Chat {
         } else {
             self.name.clone()
         };
+        self.photo = images.get(id).copied().filter(|_| self.group());
         if self.group() {
             // The last three who wrote, or others who are in it. Who is not
             // known yet leaves a letter, so the drop has three parts.
@@ -155,12 +163,13 @@ impl Chat {
             if who.is_empty() && !self.faces.is_empty() && !self.unknown {
                 return;
             }
-            for m in &self.members {
-                if who.len() < 3 && !who.contains(&m.as_str()) {
+            for m in self.senders.iter().chain(&self.members) {
+                if who.len() < 3 && m != me && !who.contains(&m.as_str()) {
                     who.push(m);
                 }
             }
             self.unknown = who.len() < 3;
+            self.known = who.len();
             // Always in the same order, so faces don't change places.
             who.sort();
             self.faces = who.iter().map(|w| Face::new(w, &name_of(w, people), images.get(*w).copied())).collect();
@@ -176,6 +185,19 @@ impl Chat {
 
     pub fn group(&self) -> bool {
         self.row.group
+    }
+    /// How many people are on the drop of a group, and how many more are in
+    /// it without you. Beside a picture there are three, or all if there are
+    /// fewer, and otherwise nobody: one alone would say nothing.
+    pub fn crowd(&self) -> (usize, usize) {
+        let others = self.row.members.saturating_sub(1) as usize;
+        let known = self.known.min(3);
+        let people = match self.photo {
+            None => 3,
+            Some(_) if known == 3 || known == others => known,
+            Some(_) => 0,
+        };
+        (people, others.saturating_sub(known.min(people)))
     }
     pub fn color(&self) -> Color {
         self.faces.first().map_or(COLORS[0], |f| f.color)
@@ -288,6 +310,30 @@ mod tests {
         assert_eq!(c.put(m("clock", 59)), (7, true));
         assert_eq!(c.put(Message { text: "new".into(), ..m("b", 99) }), (2, false));
         assert_eq!((c.messages[2].text.as_str(), c.messages[2].time), ("new", 20 * 60_000));
+    }
+
+    #[test]
+    fn who_is_on_the_drop_of_a_group() {
+        let group = |members: u32, known: usize, photo: bool| {
+            let mut c = Chat { known, photo: photo.then(|| ImageId::default()), ..Default::default() };
+            c.row.members = members;
+            c.crowd()
+        };
+        assert_eq!(group(14, 3, true), (3, 10));
+        assert_eq!(group(4, 3, true), (3, 0));
+        // All of a small one, and never only some.
+        assert_eq!(group(3, 2, true), (2, 0));
+        assert_eq!(group(14, 1, true), (0, 13));
+        assert_eq!(group(14, 3, false), (3, 10));
+        assert_eq!(group(0, 0, false), (3, 0));
+    }
+
+    #[test]
+    fn you_are_not_among_the_people_of_a_group() {
+        let row = ChatRow { id: "g".into(), group: true, members: 4, ..Default::default() };
+        let mut c = Chat { row, senders: vec!["a".into()], members: vec!["me".into(), "b".into(), "c".into()], ..Default::default() };
+        c.refresh(&HashMap::new(), &HashMap::new(), "me");
+        assert_eq!((c.known, c.faces.len(), c.crowd()), (3, 3, (3, 0)));
     }
 
     #[test]
