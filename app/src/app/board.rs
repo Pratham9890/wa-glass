@@ -202,7 +202,7 @@ fn frames(shapes: &[f32], focus: usize, room: Rect) -> Vec<Rect> {
             let most = vec2(wide * share, room.height());
             let s = contain(*shape, Rect::from_min_size(Vec2::ZERO, most)).size();
             // The name and the buttons need some room, whatever the shape is.
-            vec2(s.x.max(most.x.min(240.0)), s.y.max(most.y.min(190.0))).round()
+            vec2(s.x.max(most.x.min(240.0)).round(), s.y.max(most.y.min(190.0)).round())
         })
         .collect();
     let all = sizes.iter().map(|s| s.x).sum::<f32>() + GAP * shapes.len().saturating_sub(1) as f32;
