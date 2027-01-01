@@ -936,6 +936,7 @@ fn thirteenth(s: &mut Shots<Pools>) -> Result<(), String> {
     s.rest();
     expect(s.app().pond.on && s.app().pond.page.is_none(), "one step back")?;
     s.press_on("Your profile")?;
+    expect(s.find("Starred messages").is_none(), "stars are in the search, not in the profile")?;
     s.rest();
     s.save("your profile")?;
     s.press_on("Hold to log out of this PC")?;
@@ -1987,6 +1988,28 @@ fn side(s: &mut Shots<Pools>) -> Result<(), String> {
     s.film_with("back to the window", 16, 3)?;
     s.save("a window again")?;
     expect(!s.shell().side_there(), "it is a window")?;
+    // The same keys go there and back.
+    s.ctrl('d');
+    expect(s.shell().side(), "Ctrl D leaves the window")?;
+    s.press_on("Open WA Glass")?;
+    s.rest();
+    // The star of the search is beside the words, not on them.
+    s.press_on("Search")?;
+    s.rest();
+    s.save("the search in the strip")?;
+    let (field, star) = (s.find("Find a chat or a message").ok_or("no field")?, s.find("Starred messages").ok_or("no star")?);
+    expect(field.max.x <= star.min.x + 1.0, "the star lies on the words of the search")?;
+    s.key(Key::Escape);
+    s.press_on("Back to the window")?;
+    let mut early = false;
+    for _ in 0..240 {
+        s.step(&[]);
+        early |= s.shell().side_there() && s.app().bars.value > 0.9;
+    }
+    expect(early, "the buttons are there before the window is still")?;
+    s.ctrl('d');
+    s.ctrl('d');
+    expect(!s.shell().side_there(), "Ctrl D brings the window back")?;
     s.click_on("Chats")?;
     Ok(())
 }

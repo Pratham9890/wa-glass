@@ -102,7 +102,7 @@ pub struct Pools {
     /// The messages of a chat fade while its lines are broken anew.
     turn: Vec<Spring>,
     /// How much the bars at the bottom are there.
-    bars: Spring,
+    pub bars: Spring,
     /// How large messages are written.
     pub size: f32,
     rows: Vec<chat::Measured>,
@@ -204,9 +204,8 @@ pub struct Pools {
     pub lock: lock::Lock,
     /// The settings.
     pub pond: pond::Pond,
-    /// Opened, listed or locked after everything else was drawn.
+    /// Opened or locked after everything else was drawn.
     pond_later: Option<pond::Place>,
-    list_later: Option<(list::What, Rect)>,
     lock_later: bool,
     /// Waits for a moment, so it can be undone.
     held: Option<about::Held>,
@@ -428,7 +427,6 @@ impl GlassApp for Pools {
             lock: lock::Lock::new(shell, made_up),
             pond: Default::default(),
             pond_later: None,
-            list_later: None,
             lock_later: false,
             held: None,
             page_later: None,
@@ -826,7 +824,7 @@ impl Pools {
     /// Sends a message that failed once more.
     fn again(&mut self, shell: &mut Shell, k: usize, i: usize) {
         if self.chats[k].messages[i].kind == Kind::Once {
-            return shell.say("It was not kept here. Choose the file once more.");
+            return shell.say("The file is no longer on this PC. Choose it again.");
         }
         self.chats[k].messages[i].m.status = Status::Waiting;
         self.chats[k].version += 1;
@@ -917,7 +915,7 @@ impl Pools {
                     self.pick.panel.close();
                     self.pass_on(ctx, shell, to);
                 }
-                Some(pick::PickAct::Full) => shell.say(format!("WhatsApp takes no more than {} chats at once", crate::model::CHATS)),
+                Some(pick::PickAct::Full) => shell.say(format!("You can choose up to {} chats at once", crate::model::CHATS)),
                 Some(pick::PickAct::NewGroup) => self.page_later = Some(sheets::Page::NewGroup),
                 Some(pick::PickAct::Join) => self.page_later = Some(sheets::Page::Join),
                 None => {}
@@ -937,10 +935,6 @@ impl Pools {
         }
         if let Some(p) = self.pond_later.take() {
             self.pond_open(Some(p));
-        }
-        if let Some((what, home)) = self.list_later.take() {
-            self.pond_close();
-            self.list_open(what, home);
         }
         if std::mem::take(&mut self.lock_later) {
             self.lock_now(ctx, shell);
@@ -1012,8 +1006,13 @@ impl Pools {
                 self.dirty = true;
             } else if ctx.input.key(Key::Char('w')) && let Some(k) = self.shown.focus {
                 self.close(k);
-            } else if ctx.input.key(Key::Char('d')) && !shell.side_there() {
-                shell.go_aside(ctx);
+            } else if ctx.input.key(Key::Char('d')) {
+                // There and back with the same keys.
+                if !shell.side_there() {
+                    shell.go_aside(ctx);
+                } else if shell.side() && self.side.up.is_none() {
+                    self.aside_ends(ctx, shell);
+                }
             } else if ctx.input.take_key(Key::Tab) && self.shown.open.len() > 1 {
                 // The next chat that is open, or the one before.
                 let n = self.shown.open.len();
@@ -1141,7 +1140,7 @@ impl Pools {
             }
             moving |= if anew { turn.step(0.0, Tuning::new(0.12, 1.0), dt) } else { turn.step(1.0, Tuning::new(0.26, 1.0), dt) } || anew;
         }
-        moving |= self.bars.step((self.shown.full.is_none() && !self.pond.on && !shell.side_there()) as u8 as f32, ctx.tuning(Tuning::new(0.26, 0.9)), dt);
+        moving |= self.bars.step((self.shown.full.is_none() && !self.pond.on && shell.windowed(ctx)) as u8 as f32, ctx.tuning(Tuning::new(0.26, 0.9)), dt);
         for w in &mut self.word {
             moving |= w.1.step(1.0, ctx.tuning(Tuning::new(0.32, 1.0)), dt);
         }

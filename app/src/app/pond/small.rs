@@ -4,7 +4,6 @@
 use super::*;
 use crate::app::call::Notch;
 use crate::app::form;
-use crate::app::list::What;
 use crate::app::lock::{AFTER, How};
 use crate::app::sheets::Page;
 use crate::app::{media, parcel};
@@ -16,7 +15,7 @@ const KEYS: [(&str, &str); 12] = [
     ("Ctrl ,", "Settings"),
     ("Ctrl Tab", "Next open chat"),
     ("Ctrl W", "Close the chat"),
-    ("Ctrl D", "Move to the side of the screen"),
+    ("Ctrl D", "Sidebar, and back to the window"),
     ("Ctrl V", "Paste text, pictures or files"),
     ("Enter", "Send, or a new line"),
     ("Up", "Edit your last message"),
@@ -86,11 +85,6 @@ impl Pools {
             pond.say = if self.sheets.wrong.is_empty() { "Saved".into() } else { String::new() };
         }
 
-        let at = b.at(74.0, 331.0);
-        if b.chip_at("Starred messages", at, 0.0, None).0 {
-            let home = Rect::from_center_size(at, Vec2::splat(40.0));
-            self.list_later = Some((What::Starred, home));
-        }
         let r = Rect { min: b.at(430.0, 317.0), max: b.at(652.0, 344.0) };
         if b.ctx.input.pointer.is_some_and(|p| r.contains(p)) && b.live {
             pond.say = "Logged out. Messages are deleted from this PC, your phone keeps them.".into();
@@ -256,11 +250,11 @@ impl Pools {
             if hit && n == 0 {
                 self.line.details = !on;
                 shell.settings.set("call details", !on);
-                pond.say = if on { "Hidden".into() } else { "Video calls show size, speed and loss".into() };
+                pond.say = if on { "Hidden".into() } else { "Video calls show resolution, speed and lost packets".into() };
             } else if hit {
                 self.line.hd = !on;
                 shell.settings.set("call hd", !on);
-                pond.say = if on { "Usual size, from the next time your camera goes on".into() } else { "Up to 1280 × 720 with one person if the connection allows it, from the next time your camera goes on".into() };
+                pond.say = if on { "Standard quality, starting the next time you turn your camera on".into() } else { "Up to 1280 × 720 in calls with one person, if the connection allows it. Starts the next time you turn your camera on.".into() };
             }
         }
         false

@@ -178,7 +178,7 @@ impl Inner {
 
     async fn pack_of(&self, chat: &str, id: &str) -> Result<String, String> {
         let client = tokio::time::timeout(Duration::from_secs(20), self.ready()).await.ok().flatten().ok_or("There is no connection right now")?;
-        let gone = "This sticker pack can't be fetched any more";
+        let gone = "This sticker pack is no longer available";
         let m = self.store.message(chat, id).ok().flatten().ok_or(gone)?;
         let whole = wa::Message::decode_from_slice(&m.raw).map_err(|_| gone)?;
         let p = extra::inside(&whole).sticker_pack_message.as_option().ok_or(gone)?;
@@ -235,7 +235,7 @@ impl Inner {
         write_pack(&self.packs_folder(), &about, &stickers)?;
         // Half a pack is said, not shown as if it were whole.
         if missing > 0 && !stickers.is_empty() {
-            let what = if missing == 1 { "1 sticker of this pack could not be fetched".to_string() } else { format!("{missing} stickers of this pack could not be fetched") };
+            let what = if missing == 1 { "1 sticker of this pack couldn't be downloaded".to_string() } else { format!("{missing} stickers of this pack couldn't be downloaded") };
             self.say(News::Problem(what));
         }
         Ok(about.name)

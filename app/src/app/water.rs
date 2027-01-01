@@ -298,7 +298,7 @@ impl Pools {
             Login::Online if empty && self.office.going.is_none() => Some("No chats yet. Press the plus to start one.".into()),
             _ => None,
         };
-        let text = text.filter(|_| !self.login.panel.on && !self.pond.on && !self.board.on && self.shown.full.is_none() && !shell.side_there());
+        let text = text.filter(|_| !self.login.panel.on && !self.pond.on && !self.board.on && self.shown.full.is_none() && shell.windowed(ctx));
         let Some((text, seen)) = super::trade::said(ctx, Id::new("quiet words"), text) else { return };
         let l = ctx.text.layout(&text, &TextStyle::new(if empty { 15.0 } else { 12.5 }).weight(Weight::Medium));
         let b = shell.body;

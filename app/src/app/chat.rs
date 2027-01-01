@@ -165,7 +165,7 @@ impl Pools {
         if tap(&mut ui, id.with("close"), vec2(right, mid), 36.0, Icon::Close, &format!("Close {name}"), clear, white) {
             self.close(k);
         }
-        let (side, step) = (shell.side_there(), if shell.side_there() { 0.0 } else { 36.0 });
+        let (side, step) = (shell.side(), if shell.side() { 0.0 } else { 36.0 });
         right -= step;
         let (icon, what) = if full { (Icon::Shrink, "Exit full screen") } else { (Icon::Grow, "Full screen") };
         if !side && tap(&mut ui, id.with("full"), vec2(right, mid), 36.0, icon, &format!("{what}: {name}"), clear, white) {
@@ -806,7 +806,7 @@ impl Pools {
                     self.chats[menu.k].messages[i].m.expires = -menu.m.expires;
                 }
                 self.ask(Ask::Keep { chat: menu.m.chat, id: menu.m.id, on });
-                shell.say(if on { "Kept for everyone in this chat" } else { "It will disappear like the others" });
+                shell.say(if on { "Kept for everyone in this chat" } else { "It will disappear with the other messages" });
             }
             "Save" => self.save_file(shell, &menu.m),
             "Delete for me" => self.delete(ctx, shell, menu.k, &menu.m.id, false),
@@ -865,10 +865,10 @@ impl Pools {
         ui.painter().fill(r, 23.0, Color::white(0.08));
         ui.opacity *= come;
         let channel = is_channel(&self.chats[k].row.id);
-        let l = fit(ui, if channel { "You follow this channel" } else { "Only admins write here" }, &TextStyle::new(13.5), r.width() - 130.0);
+        let l = fit(ui, if channel { "You follow this channel" } else { "Only admins can write here" }, &TextStyle::new(13.5), r.width() - 130.0);
         ui.painter().text(vec2(r.min.x + 18.0, r.center().y - l.size.y * 0.5), &l, SOFT);
         if let Some(n) = ui.access(Id::new(("no field", k)), Role::Label, r) {
-            n.label(if channel { "You follow this channel" } else { "Only admins write here" });
+            n.label(if channel { "You follow this channel" } else { "Only admins can write here" });
         }
         if !channel {
             return;
@@ -1495,12 +1495,14 @@ fn bare_photo(m: &Message) -> bool {
     m.text.is_empty() && m.quote.is_none() && !m.forwarded
 }
 
-/// How large a photo is in a chat. It keeps its shape, unless it is very long
-/// or very high: then the middle of it is shown.
+/// How large a photo or a video is in a chat. It has its own shape, only of
+/// one that is extremely long or high the middle is shown.
 fn photo_size(inner: f32, aspect: f32) -> Vec2 {
-    let high = if inner > 700.0 { 320.0 } else { 210.0 };
-    let h = (inner / aspect.max(0.1)).clamp(96.0, high);
-    vec2((h * aspect).clamp(inner.min(high) * 0.72, inner).round(), h.round())
+    let high: f32 = if inner > 700.0 { 320.0 } else { 210.0 };
+    // One that was taken upright may be higher, so nothing is cut off it.
+    let most = if aspect < 0.8 { high * 1.3 } else { high };
+    let h = (inner / aspect.max(0.1)).clamp(64.0, most);
+    vec2((h * aspect).clamp(inner.min(96.0), inner).round(), h.round())
 }
 
 fn thumb(r: Rect, row: &Row) -> Rect {

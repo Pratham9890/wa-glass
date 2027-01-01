@@ -16,7 +16,7 @@ const FACE: u32 = 640;
 fn no(what: &str) -> News {
     News::Problem(format!("WhatsApp didn't accept that{what}"))
 }
-const ADMINS: &str = ". In this group only admins may do it.";
+const ADMINS: &str = ". Only admins can do that in this group.";
 
 /// A square JPEG out of the middle of a picture.
 pub fn square(bytes: &[u8]) -> Option<Vec<u8>> {
@@ -253,8 +253,8 @@ impl Inner {
     pub(super) async fn code(&self, client: &Client, who: PersonId) {
         use whatsapp_rust::SecurityCodeVersion as V;
         let code = match Jid::from_str(&who) {
-            Ok(j) => client.signal().security_code(&j, V::V3).await.map_err(|_| "There is no code yet. Write to them once, then look again.".to_string()),
-            Err(_) => Err("There is no code for this".into()),
+            Ok(j) => client.signal().security_code(&j, V::V3).await.map_err(|_| "There is no security code yet. Send them a message first, then check again.".to_string()),
+            Err(_) => Err("There is no security code for this contact".into()),
         };
         self.say(News::Code { who, code });
     }
@@ -345,7 +345,7 @@ impl Inner {
         let gone = || matches!(self.store.message(STATUS, &message.id), Ok(None));
         let (who, how) = self.audience(client);
         if who.is_empty() {
-            return fail("Nobody would see this. Your contacts are not on this PC yet, or the phone says that nobody may see your status.");
+            return fail("Nobody would see this. Either your contacts aren't on this PC yet, or your phone is set to show your status to nobody.");
         }
         let Ok(id) = MessageId::new(message.id.as_str()) else { return };
         let options = whatsapp_rust::StatusSendOptions::default().with_privacy(how).with_message_id(id);
@@ -399,7 +399,7 @@ impl Inner {
             if let Ok(id) = MessageId::new(message.id.as_str()) {
                 let done = client.status().revoke(id, &who, whatsapp_rust::StatusSendOptions::default().with_privacy(how)).await;
                 if done.is_err() {
-                    self.say(News::Problem("The status you deleted went out all the same. Delete it on your phone.".into()));
+                    self.say(News::Problem("The status was already sent before you deleted it. Delete it on your phone.".into()));
                 }
             }
             return;

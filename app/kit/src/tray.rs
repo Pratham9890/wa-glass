@@ -606,11 +606,11 @@ pub fn alerts_allowed() -> bool {
 fn check_setting(setting: windows::core::Result<NotificationSetting>) -> Result<(), String> {
     match setting {
         Ok(NotificationSetting::Enabled) => Ok(()),
-        Ok(_) => Err("Messages are switched off: Settings, System, Notifications, for this app.".into()),
+        Ok(_) => Err("Notifications are off for this app. Turn them on in Windows Settings, System, Notifications.".into()),
         // On first use Windows may create the app's settings only after Show.
         // Let Windows apply its defaults to that first notification.
         Err(e) if e.code() == windows::Win32::Foundation::ERROR_NOT_FOUND.to_hresult() => Ok(()),
-        Err(e) => Err(format!("Windows does not say whether messages are on: {}", e.message())),
+        Err(e) => Err(format!("Windows doesn't say whether notifications are on: {}", e.message())),
     }
 }
 
@@ -635,11 +635,11 @@ pub fn notify(note: &Note, heard: impl Fn(Heard) + Send + Sync + 'static) -> Res
     let notifier = ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(&app))
         .map_err(|e| format!("Windows knows no app called “{app}”: {}", e.message()))?;
     check_setting(notifier.Setting())?;
-    let xml = XmlDocument::new().map_err(|e| format!("Windows has no use for the message: {}", e.message()))?;
+    let xml = XmlDocument::new().map_err(|e| format!("Windows can't create the notification: {}", e.message()))?;
     xml.LoadXml(&HSTRING::from(toast(note)))
-        .map_err(|e| format!("Windows does not take the text of the message: {}", e.message()))?;
+        .map_err(|e| format!("Windows can't read the notification text: {}", e.message()))?;
     let shown = ToastNotification::CreateToastNotification(&xml)
-        .map_err(|e| format!("Windows does not take the message: {}", e.message()))?;
+        .map_err(|e| format!("Windows didn't accept the notification: {}", e.message()))?;
     let _ = shown.SetTag(&HSTRING::from(&tag));
     let _ = shown.SetGroup(&HSTRING::from(&group));
     shown
@@ -647,8 +647,8 @@ pub fn notify(note: &Note, heard: impl Fn(Heard) + Send + Sync + 'static) -> Res
             heard(answered(args).map_or(Heard::Opened, Heard::Reply));
             Ok(())
         }))
-        .map_err(|e| format!("Windows does not hear clicks on the message: {}", e.message()))?;
-    notifier.Show(&shown).map_err(|e| format!("Windows did not show the message: {}", e.message()))?;
+        .map_err(|e| format!("Windows can't report clicks on the notification: {}", e.message()))?;
+    notifier.Show(&shown).map_err(|e| format!("Windows didn't show the notification: {}", e.message()))?;
     // The old one of this chat is taken out of Windows' hands, and this one is
     // kept, because a click on it is heard through this object.
     let mut live = lock(&LIVE);

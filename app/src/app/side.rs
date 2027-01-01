@@ -255,7 +255,7 @@ impl Pools {
             } else if shell.go_aside(ctx) {
                 self.side.summon = true;
             } else if !shell.side_there() {
-                shell.say("Sidebar needs live desktop capture.");
+                shell.say("The sidebar needs to see the desktop, and Windows doesn't allow that right now");
             }
         }
         ctx.request_repaint();

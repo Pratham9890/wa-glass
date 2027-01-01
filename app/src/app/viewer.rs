@@ -35,6 +35,32 @@ pub struct Look {
     way: Spring,
 }
 
+/// One part for each post: those before are full, the one that is shown fills
+/// while its time runs.
+pub fn parts(p: &mut Painter, at: Vec2, width: f32, count: usize, n: usize, part: f32) {
+    const TALL: f32 = 3.5;
+    let count = count.max(1);
+    let gap = (width / count as f32 * 0.3).min(5.0);
+    let w = (width - gap * (count - 1) as f32) / count as f32;
+    for i in 0..count {
+        let r = Rect::from_min_size(at + vec2((w + gap) * i as f32, 0.0), vec2(w, TALL));
+        let part = if i < n { 1.0 } else if i == n { part.clamp(0.0, 1.0) } else { 0.0 };
+        p.fill(r, TALL * 0.5, Color::white(0.32));
+        if part > 0.0 {
+            p.fill(Rect::from_min_size(r.min, vec2((w * part).max(TALL.min(w)), TALL)), TALL * 0.5, MILK);
+        }
+    }
+}
+
+/// How long ago it was posted, and what is left of a video.
+pub fn when(m: &Message, left: Option<String>) -> String {
+    let ago = updates::ago(m.time);
+    match left {
+        Some(left) => format!("{ago} · {left}"),
+        None => ago,
+    }
+}
+
 impl Look {
     fn stop(&mut self) -> Option<ImageId> {
         self.film = None;
@@ -46,6 +72,12 @@ impl Look {
     }
     pub fn so_far(&self) -> f32 {
         self.part.clamp(0.0, 1.0)
+    }
+    /// What is left of a video, such as 0:12.
+    pub fn left(&self) -> Option<String> {
+        let f = self.film.as_ref()?;
+        let s = (f.long() - f.at()).max(0.0).ceil() as u32;
+        (f.long() > 0.0).then(|| format!("{}:{:02}", s / 60, s % 60))
     }
     pub fn comes(&self) -> f32 {
         self.way.value.clamp(0.0, 1.0)
@@ -272,24 +304,14 @@ impl Pools {
     fn look_draw(&mut self, ui: &mut Ui, shell: &mut Shell, m: &Message, count: usize, n: usize) -> (i32, &'static str) {
         let (mut step, mut does) = (0, "");
         let area = ui.max_rect.expand(6.0);
-        // One part for each post, the one that is shown fills.
-        let gap = if count > 20 { 2.0 } else { 5.0 };
-        let w = (area.width() - gap * (count - 1) as f32) / count as f32;
-        for i in 0..count {
-            let r = Rect::from_min_size(area.min + vec2((w + gap) * i as f32, 0.0), vec2(w, 3.5));
-            let part = if i < n { 1.0 } else if i == n { self.look.part.clamp(0.0, 1.0) } else { 0.0 };
-            ui.painter().fill(r, 2.0, Color::white(0.25));
-            if part > 0.0 {
-                ui.painter().fill(Rect::from_min_size(r.min, vec2((w * part).max(3.5), 3.5)), 2.0, MILK);
-            }
-        }
+        parts(&mut ui.painter(), area.min, area.width(), count, n, self.look.so_far());
         let head = Rect { min: area.min + vec2(0.0, 14.0), max: vec2(area.max.x, area.min.y + 54.0) };
         let (color, letter, image) = self.look_of(&m.sender);
         let name = if m.own { "You".to_string() } else { self.title_of(&m.sender) };
         let face = Rect::from_center_size(vec2(head.min.x + 18.0, head.center().y), Vec2::splat(36.0));
         let l = ui.layout_text(&letter, &TextStyle::new(15.0).weight(Weight::Semibold));
         let a = fit(ui, &name, &TextStyle::new(15.0).weight(Weight::Semibold), head.width() - 150.0);
-        let b = ui.layout_text(&updates::ago(m.time), &TextStyle::new(12.5));
+        let b = ui.layout_text(&when(m, self.look.left()), &TextStyle::new(12.5));
         let mut p = ui.painter();
         p.fill(face, Corner::Capsule, color);
         match image {
@@ -351,7 +373,7 @@ impl Pools {
                     let what = match m.kind {
                         Kind::Photo | Kind::Video if self.media.lost(&m.id) => "No longer available".into(),
                         Kind::Photo | Kind::Video => "Loading".into(),
-                        _ => format!("{}. Look at it on your phone.", m.brief()),
+                        _ => format!("{}. View it on your phone.", m.brief()),
                     };
                     let l = ui.layout_text(&what, &TextStyle::new(14.0).wrap(r.width() - 60.0).align(TextAlign::Center));
                     ui.painter().fill(r, 22.0, Color::white(0.06));
