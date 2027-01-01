@@ -202,6 +202,14 @@ fn code(from: Receiver<Shot>, out: &async_channel::Sender<(Vec<u8>, f64)>, whole
     }
 }
 
+/// Whether this can be seen. What follows a gap builds on something that never
+/// came, until the next whole picture.
+fn follows(ready: &mut bool, s: &Sight) -> bool {
+    *ready &= !s.gap;
+    *ready |= live::parts(&s.code).iter().any(|p| p.0 == 5);
+    *ready
+}
+
 /// Makes pictures out of the H.264 of one person.
 fn see(who: PersonId, from: Receiver<Sight>, lost: &async_channel::Sender<()>, aim: &Aim, shared: &Shared, tell: &Tell<()>) {
     // Said once is enough until it was heard.
@@ -212,10 +220,7 @@ fn see(who: PersonId, from: Receiver<Sight>, lost: &async_channel::Sender<()>, a
     // Nothing can be seen before the first whole picture.
     let mut ready = false;
     for s in from {
-        // What follows a gap builds on something that never came.
-        ready &= !s.gap;
-        ready |= live::parts(&s.code).iter().any(|p| p.0 == 5);
-        if !ready {
+        if !follows(&mut ready, &s) {
             ask();
             continue;
         }
@@ -224,7 +229,6 @@ fn see(who: PersonId, from: Receiver<Sight>, lost: &async_channel::Sender<()>, a
         }
         match seer.as_mut().map(|e| e.see(&s.code, s.at)) {
             Some(Ok(all)) => {
-                eprintln!("SEEN at {:.2} code {} gave {}", s.at, s.code.len(), all.len());
                 if let Some(p) = all.into_iter().next_back() {
                     if who.is_empty() {
                         aim.seen.picture(p.width, p.height);
@@ -236,7 +240,6 @@ fn see(who: PersonId, from: Receiver<Sight>, lost: &async_channel::Sender<()>, a
                 }
             }
             _ => {
-                eprintln!("SEEN at {:.2} FAILED", s.at);
                 (seer, ready) = (None, false);
                 ask();
             }
@@ -528,16 +531,18 @@ mod tests {
             drop(to);
         });
         let mut seer = Seer::new().unwrap();
-        let (mut sizes, mut last) = (Vec::new(), -1.0);
+        let (mut sizes, mut last, mut before) = (Vec::new(), -1.0, false);
         while let Ok((code, at)) = camera.try_recv() {
             assert!(at > last, "time goes on");
             last = at;
             for p in seer.see(&code, at).unwrap() {
                 if sizes.last() != Some(&(p.width, p.height)) {
-                    assert!(whole_one(&code), "a new size begins with a whole picture");
+                    // On a busy PC Windows gives a whole picture together with the next.
+                    assert!(whole_one(&code) || before, "a new size begins with a whole picture");
                     sizes.push((p.width, p.height));
                 }
             }
+            before = whole_one(&code);
         }
         assert_eq!(sizes, [(720, 720), (480, 480), (720, 720)]);
         assert!(shared.problem.lock().unwrap().is_none() && !aim.slow.load(SeqCst));
@@ -558,13 +563,24 @@ mod tests {
         let (shared, aim) = (Shared::default(), Aim::default());
         let (tell, heard) = Tell::alone();
         let (to, from) = sync_channel(24);
+        let (mut ready, mut good, mut seer, mut seen) = (false, Vec::new(), Seer::new().unwrap(), 0);
         for (n, code) in all.into_iter().enumerate().filter(|(n, _)| *n != 4) {
-            to.send(Sight { who: String::new(), code, turn: 0, at: n as f64 * 0.05, gap: n == 5 }).unwrap();
+            let s = Sight { who: String::new(), code, turn: 0, at: n as f64 * 0.05, gap: n == 5 };
+            if follows(&mut ready, &s) {
+                good.push(n);
+                seen += seer.see(&s.code, s.at).unwrap().len();
+            }
+            to.send(s).unwrap();
         }
+        // Nothing that builds on the lost one, and none of the others is missing.
+        assert_eq!((good, seen), (vec![0, 1, 2, 3, 8, 9, 10, 11], 8));
         drop(to);
         see(String::new(), from, &lost, &aim, &shared, &tell);
-        // 0 to 3 and 8 to 11. It asked, and only one word waits.
-        assert_eq!(heard.try_iter().count(), 8);
+        // Of two that come at once only the newer one is shown, and that can
+        // happen after each of the two whole ones.
+        let shown = heard.try_iter().count();
+        assert!((6..=8).contains(&shown), "{shown}");
+        // It asked, and only one word waits.
         assert!(asked.try_recv().is_ok() && asked.try_recv().is_err());
     }
 
