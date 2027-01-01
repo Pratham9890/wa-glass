@@ -127,8 +127,8 @@ impl Renew {
 
     /// The app ends now. An update may have come since the last frame.
     pub fn quits(&mut self) {
-        if !std::mem::replace(&mut self.settled, true) && self.auto() && (matches!(self.stage, Stage::Ready(_)) || update::ready(&self.folder)) {
-            let _ = update::install(&self.folder, false, false);
+        if !std::mem::replace(&mut self.settled, true) && self.auto() {
+            update::quits(&self.folder, matches!(self.stage, Stage::Ready(_)));
         }
     }
 }
