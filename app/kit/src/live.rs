@@ -69,9 +69,9 @@ impl Camera {
             if all.is_empty() && !id.is_empty() {
                 all = sources(None).unwrap_or_default();
             }
-            let (camera, _) = all.into_iter().next().ok_or("There is no camera")?;
+            let (camera, _) = all.into_iter().next().ok_or("No camera found")?;
             let used = |e: windows::core::Error| match e.code().0 as u32 {
-                0x8007_0005 => "Windows does not let this app use the camera. Look in Settings, Privacy.".to_string(),
+                0x8007_0005 => "Windows is blocking the camera for this app. Allow it in Windows Settings, Privacy & security.".to_string(),
                 0xC00D_3704 | 0xC00D_3EA3 => "Another program is using the camera".to_string(),
                 _ => "The camera can't be used right now".to_string(),
             };
@@ -329,7 +329,7 @@ impl Coder {
                 Ok((t, api))
             }
         };
-        let (t, api) = make().map_err(|_| "Windows can't code this picture".to_string())?;
+        let (t, api) = make().map_err(|_| "Windows can't encode this video".to_string())?;
         Ok(Self { t, api, size: (width, height), head: Vec::new(), _com: com })
     }
 
@@ -349,7 +349,7 @@ impl Coder {
     /// So many bits a second from the next picture on. Not every coder can
     /// change that while it runs, then only a new one helps.
     pub fn bits(&self, bits: u32) -> Result<(), String> {
-        let no = || "Windows can't change how much this takes".to_string();
+        let no = || "Windows can't change the video quality".to_string();
         let a = self.api.as_ref().ok_or_else(no)?;
         unsafe { a.SetValue(&CODECAPI_AVEncCommonMeanBitRate, &VARIANT::from(bits)) }.map_err(|_| no())
     }
@@ -367,7 +367,7 @@ impl Coder {
             }
             Ok(all)
         };
-        let code = go().map_err(|_| "Windows stopped coding".to_string())?;
+        let code = go().map_err(|_| "Windows stopped encoding the video".to_string())?;
         let kinds = parts(&code);
         let names: Vec<u8> = kinds.iter().filter(|k| k.0 == 7 || k.0 == 8).flat_map(|k| code[k.1.clone()].to_vec()).collect();
         if !names.is_empty() {

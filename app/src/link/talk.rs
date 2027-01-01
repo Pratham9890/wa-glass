@@ -15,6 +15,14 @@ const RINGS: Duration = Duration::from_secs(60);
 const CLOCK: f64 = 90_000.0;
 /// A packet with a piece of a picture is about this long.
 const PACKET: u32 = 1_100;
+/// What is said when the way to the others broke.
+const CUT: &str = "The call was disconnected";
+
+/// Quarters to turn a picture with the clock until it is upright. WhatsApp
+/// counts them against the clock.
+fn upright(orientation: u8) -> u8 {
+    (orientation & 3).wrapping_neg() & 3
+}
 
 #[derive(Default)]
 pub(super) struct Lines {
@@ -269,7 +277,7 @@ impl Inner {
                 // If the window is too slow, a whole picture is asked for, and
                 // what comes before that one is known to be of no use.
                 let gap = gaps.remove(&who);
-                match out.try_send(Sight { who, code: f.data, turn: f.orientation, at: f.timestamp as f64 / CLOCK, gap }) {
+                match out.try_send(Sight { who, code: f.data, turn: upright(f.orientation), at: f.timestamp as f64 / CLOCK, gap }) {
                     Ok(()) => {}
                     Err(async_channel::TrySendError::Full(s)) => {
                         gaps.insert(s.who);
@@ -382,7 +390,15 @@ impl Inner {
         let long = talked.map_or(0, |t| t.elapsed().as_secs() as u32);
         if talked.is_some() {
             note(long, Ended::Talked);
-            return over(How::Talked);
+            // The reason may still wait behind the end.
+            while let Some(Ok(e)) = events.as_mut().map(|e| e.try_recv()) {
+                self.call_event(&client, &handle, &mut on, e).await;
+            }
+            return over(match on.broken.take() {
+                Some(why) if why == CUT => How::Lost,
+                Some(why) => How::Failed(why),
+                None => How::Talked,
+            });
         }
         // The word why may come right behind the end.
         tokio::time::sleep(Duration::from_millis(300)).await;
@@ -518,7 +534,7 @@ impl Inner {
                 }
             }
             CallEvent::MediaSetupFailed(_) | CallEvent::RelayAllocateFailed(_) | CallEvent::RelayAllocateTimedOut | CallEvent::RelayReconnectTimedOut => {
-                on.broken = Some("The call was disconnected".into());
+                on.broken = Some(CUT.into());
             }
             CallEvent::WaitingRoomHeartbeatFailed => on.broken = Some("Nobody let you join".into()),
             CallEvent::AudioFormatMismatch { .. } => on.broken = Some("Their app uses a sound format this one doesn't support".into()),
@@ -596,6 +612,13 @@ impl Inner {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pictures_of_a_phone_are_turned_upright() {
+        assert_eq!([0, 1, 2, 3].map(upright), [0, 3, 2, 1]);
+        // What else the byte says is not a turn.
+        assert_eq!(upright(0x08 | 3), 1);
+    }
 
     #[test]
     fn only_the_newest_call_hears_what_to_do() {

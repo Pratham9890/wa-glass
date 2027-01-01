@@ -258,7 +258,7 @@ impl Pools {
     }
 
     pub(super) fn pack_came(&mut self, ctx: &mut Context, shell: &mut Shell, done: Result<String, String>) {
-        shell.say(done.map_or_else(|why| why, |name| format!("{name} is with your stickers now")));
+        shell.say(done.map_or_else(|why| why, |name| format!("{name} was added to your stickers")));
         ctx.request_repaint();
     }
 

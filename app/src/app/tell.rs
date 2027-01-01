@@ -211,7 +211,7 @@ impl Pools {
         if shell.settings.read::<bool>("said tray") != Some(true) {
             shell.settings.set("said tray", true);
             let window = shell.window;
-            let note = tray::Note { title: "WA Glass is still running".into(), text: "You still get messages. Click the tray icon to open it, right-click to quit.".into(), group: "app".into(), silent: true, ..Default::default() };
+            let note = tray::Note { title: "WA Glass is still running".into(), text: "You still get messages. To quit when you close the window, turn off “Stay in tray when closed” in Settings, What reaches you.".into(), group: "app".into(), silent: true, ..Default::default() };
             std::thread::spawn(move || {
                 let _ = tray::notify(&note, move |_| win::show(window));
             });

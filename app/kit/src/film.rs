@@ -279,7 +279,7 @@ pub fn still(file: &Path, most: u32) -> Result<Still, String> {
         let picture = found.ok_or_else(windows::core::Error::empty)?;
         Ok(Still { picture, width, height, seconds: r.long as f32 })
     };
-    look().map_err(|_| "Windows can't play this film".into())
+    look().map_err(|_| "Windows can't play this video".into())
 }
 
 /// The sound of any file Windows can play. Not for `frame`.
@@ -363,7 +363,7 @@ impl Film {
             let _com = Com::new();
             if read_on(&file, most, loud, again, &r, &s).is_err() {
                 let mut reel = r.0.lock().unwrap();
-                (reel.end, reel.problem) = (true, Some("Windows can't play this film".into()));
+                (reel.end, reel.problem) = (true, Some("Windows can't play this video".into()));
             }
         });
         let mut f = Self { reel, stop, speaker: None, device: device.into(), on: false, loud, again };
@@ -606,7 +606,7 @@ impl Writer {
                 Ok((w, video, audio))
             }
         };
-        let (writer, video, audio) = make().map_err(|_| "Windows can't make this film".to_string())?;
+        let (writer, video, audio) = make().map_err(|_| "Windows can't create this video".to_string())?;
         Ok(Self { writer, video, audio, size: (width, height), rate: sound.unwrap_or(1), heard: 0, _com: com })
     }
 
@@ -626,7 +626,7 @@ impl Writer {
                 self.writer.WriteSample(stream, &s)
             }
         };
-        done().map_err(|_| "Windows stopped making this film".to_string())
+        done().map_err(|_| "Windows stopped creating this video".to_string())
     }
 
     /// A picture of the size that was said, `at` seconds from the start.
@@ -650,7 +650,7 @@ impl Writer {
     }
 
     pub fn end(self) -> Result<(), String> {
-        unsafe { self.writer.Finalize() }.map_err(|_| "Windows could not finish this film".into())
+        unsafe { self.writer.Finalize() }.map_err(|_| "Windows couldn't finish this video".into())
     }
 }
 
@@ -658,7 +658,7 @@ impl Writer {
 /// `step` hears how far it is, from 0 to 1, and says whether to go on.
 pub fn convert(from: &Path, to: &Path, most: u32, mut step: impl FnMut(f32) -> bool) -> Result<(), String> {
     let _com = Com::new();
-    let bad = |_| "Windows can't read this film".to_string();
+    let bad = |_| "Windows can't read this video".to_string();
     let mut r = Reader::open(from, most, true, true).map_err(bad)?;
     let (w, h) = r.seen();
     let bits = (w * h * 4).clamp(800_000, 6_000_000);

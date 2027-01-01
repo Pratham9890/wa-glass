@@ -252,6 +252,12 @@ impl Shell {
     pub fn side_there(&self) -> bool {
         self.aside.is_some()
     }
+    /// WA Glass: whether what belongs to a window can be shown: it is one, or
+    /// the sheet is nearly as wide again. To wait until the sheet lies still
+    /// would take most of a second.
+    pub fn windowed(&self, ctx: &Context) -> bool {
+        self.aside.as_ref().is_none_or(|a| a.back && self.sheet_at.width() > self.home(ctx).width() * 0.7)
+    }
     /// Where glass may be: the sheet, or anywhere in side mode.
     pub fn area(&self, ctx: &Context) -> Rect {
         if self.side_there() { ctx.screen } else { self.body.expand(1.0) }
@@ -319,8 +325,11 @@ impl Shell {
         self.body = body;
         let (go, grow) = if a.back { (Tuning::new(0.42, 0.9), Tuning::new(0.46, 0.92)) } else { (Tuning::new(0.40, 0.84), Tuning::new(0.44, 0.82)) };
         let dt = ctx.dt * self.pace;
-        let mut moving = a.shape.step_within(goal, ctx.tuning(go), ctx.tuning(grow), dt, 0.05);
-        moving |= a.round.step(round, ctx.tuning(Tuning::new(0.34, 1.0)), dt);
+        // On the way back it is a window again as soon as it looks still. The
+        // last part of a point would take a third of a second more.
+        let rest = if a.back { 1.0 } else { 0.05 };
+        let mut moving = a.shape.step_within(goal, ctx.tuning(go), ctx.tuning(grow), dt, rest);
+        moving |= a.round.step_within(round, ctx.tuning(Tuning::new(0.34, 1.0)), dt, rest);
         self.sheet_at = a.shape.rect();
         if moving {
             ctx.request_repaint();
@@ -622,7 +631,7 @@ impl Shell {
         let at = Rect { min: at.min, max: at.max + vec2(8.0, 0.0) };
         // On a layer of its own, so content never covers it.
         let id = Id::new("window buttons");
-        let on = !self.side_there();
+        let on = self.windowed(ctx);
         let t = ctx.animate_bool(id.with("on"), on, if on { COME } else { Tuning::new(0.12, 1.0) }).clamp(0.0, 1.0);
         if t < 0.01 {
             return false;
@@ -635,14 +644,15 @@ impl Shell {
         let items = [(Icon::Gear, "Settings"), (Icon::Aside, "Move to the side of the screen"), (Icon::Minus, "Minimize"), size, (Icon::Close, "Close")];
         let hit = ButtonGroup::new(&items).show(&mut ui);
         (ctx.fade, ctx.ghost) = old;
-        match hit {
+        // Until it is a window again there is nothing to minimize or to enlarge.
+        match hit.filter(|&n| !self.side_there() || matches!(n, 0 | 4)) {
             Some(0) => {
                 self.settings_open = !self.settings_open;
                 ctx.request_repaint();
             }
             Some(1) => {
                 if !self.go_aside(ctx) {
-                    self.say("The desktop can't be seen now, so this is not possible");
+                    self.say("The sidebar needs to see the desktop, and Windows doesn't allow that right now");
                 }
             }
             // The app keeps something on the screen, and takes care of it.
@@ -1082,7 +1092,7 @@ fn alone(data: &Path, title: &str) -> Result<Option<std::fs::File>, String> {
         }
         std::thread::sleep(Duration::from_millis(200));
     }
-    Err(format!("Something else is using the data of this app in\n{}\n\nClose the app there first, also for other users of this PC.", data.display()))
+    Err(format!("Another copy of this app is already using its data in\n{}\n\nClose that copy first. It may be open for another user of this PC.", data.display()))
 }
 
 #[cfg(test)]

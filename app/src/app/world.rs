@@ -39,6 +39,8 @@ impl Acc {
 /// What comes back from the disk.
 pub enum Back {
     World { key: String, chats: Vec<ChatRow>, people: Vec<Person> },
+    /// Who wrote last in each group.
+    Senders { key: String, all: Vec<(PersonId, Vec<PersonId>)> },
     Messages { key: String, chat: PersonId, list: Vec<Message>, older: bool, pins: Vec<Message> },
     Unread { key: String, count: u32 },
     Face { key: String, id: PersonId, size: (u32, u32), rgba: Vec<u8> },
@@ -403,7 +405,10 @@ impl Pools {
                 }
             };
             let faces: Vec<(PersonId, PathBuf)> = people.iter().filter_map(|p| Some((p.id.clone(), p.face.clone()?))).collect();
+            let groups: Vec<PersonId> = chats.iter().filter(|c| c.group).map(|c| c.id.clone()).collect();
             tell.send(Back::World { key: key.clone(), chats, people });
+            let all = groups.into_iter().filter_map(|g| store.recent_senders(&g, 3).ok().map(|who| (g, who))).collect();
+            tell.send(Back::Senders { key: key.clone(), all });
             for (id, file) in faces {
                 if !read_face(tell, &key, id, &file) {
                     return;
@@ -539,7 +544,8 @@ impl Pools {
 
     pub(super) fn refresh(&mut self, k: usize) {
         if !self.made_up {
-            self.chats[k].refresh(&self.people, &self.images);
+            let me = self.me();
+            self.chats[k].refresh(&self.people, &self.images, &me);
             self.group[k] = self.chats[k].group();
         }
     }
@@ -559,11 +565,12 @@ impl Pools {
     }
 
     fn add_chat(&mut self, row: ChatRow) -> usize {
-        let own = row.id == self.me();
-        let mut c = Chat::new(row, &self.people, &self.images);
+        let me = self.me();
+        let own = row.id == me;
+        let mut c = Chat::new(row, &self.people, &self.images, &me);
         if own {
             c.own = true;
-            c.refresh(&self.people, &self.images);
+            c.refresh(&self.people, &self.images, &me);
         }
         self.group.push(c.group());
         self.chats.push(c);
@@ -575,7 +582,7 @@ impl Pools {
 
     fn got_world(&mut self, shell: &mut Shell, chats: Vec<ChatRow>, people: Vec<Person>) {
         self.people = people.into_iter().map(|p| (p.id.clone(), p)).collect();
-        let first = self.chats.is_empty();
+        let (first, me) = (self.chats.is_empty(), self.me());
         let ids: std::collections::HashSet<&str> = chats.iter().map(|c| c.id.as_str()).collect();
         for c in &mut self.chats {
             c.gone = c.row.id != STATUS && !ids.contains(c.row.id.as_str()) && !c.messages.is_empty() && c.row.last > 0;
@@ -598,14 +605,13 @@ impl Pools {
                     c.row.unread = unread;
                 }
                 None => {
-                    let c = Chat::new(row, &self.people, &self.images);
+                    let c = Chat::new(row, &self.people, &self.images, &me);
                     self.group.push(c.group());
                     self.chats.push(c);
                 }
             }
         }
         self.grow();
-        let me = self.me();
         for k in 0..self.chats.len() {
             self.chats[k].own = self.chats[k].row.id == me;
             self.refresh(k);
@@ -669,6 +675,14 @@ impl Pools {
             let here = self.office.key();
             match back {
                 Back::World { key, chats, people } if key == here => self.got_world(shell, chats, people),
+                Back::Senders { key, all } if key == here => {
+                    for (chat, who) in all {
+                        if let Some(k) = self.chat_of(&chat) {
+                            self.chats[k].senders = who;
+                            self.refresh(k);
+                        }
+                    }
+                }
                 Back::Messages { key, chat, list, older, pins } if key == here => {
                     if let Some(k) = self.chat_of(&chat) {
                         if !older {
@@ -742,7 +756,7 @@ impl Pools {
     fn refresh_all(&mut self, id: &str) {
         for k in 0..self.chats.len() {
             let c = &self.chats[k];
-            if c.row.id == id || (c.group() && c.messages.iter().any(|m| m.sender == id)) {
+            if c.row.id == id || (c.group() && (c.messages.iter().any(|m| m.sender == id) || c.senders.iter().chain(&c.members).any(|w| w == id))) {
                 self.refresh(k);
             }
         }
@@ -833,7 +847,7 @@ impl Pools {
                 if let Some(k) = self.chat_of(&chat) {
                     self.chats[k].row.members = who.len() as u32;
                     self.chats[k].members = who;
-                    self.chats[k].refresh(&self.people, &self.images);
+                    self.refresh(k);
                 }
             }
             News::Pins { chat, list } if here => {
@@ -926,7 +940,7 @@ impl Pools {
                     }
                     self.chats[k].row.members = g.members.len() as u32;
                     self.chats[k].members = g.members.iter().map(|m| m.who.clone()).collect();
-                    self.chats[k].refresh(&self.people, &self.images);
+                    self.refresh(k);
                 }
                 self.sheets.groups.insert(g.chat.clone(), g);
             }
@@ -1025,7 +1039,7 @@ impl Pools {
                 name: c.name.clone(),
                 about,
                 color: color(c.id()),
-                face: if c.group() { None } else { c.faces.first().and_then(|f| f.image) },
+                face: if c.group() { c.photo } else { c.faces.first().and_then(|f| f.image) },
                 known: true,
             });
         }

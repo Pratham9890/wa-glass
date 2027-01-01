@@ -6,8 +6,24 @@ use glass_kit::prelude::*;
 use crate::app::{Pools, people};
 use crate::model::{Kind, Login, Message, Reaction, Status};
 
+/// Where the sample pictures are. On another PC than the one it was built on,
+/// SHOTS_ROOT says it.
+fn sources() -> std::path::PathBuf {
+    std::env::var_os("SHOTS_ROOT").map_or_else(|| env!("CARGO_MANIFEST_DIR").into(), Into::into)
+}
+
 fn expect(ok: bool, what: &str) -> Result<(), String> {
     if ok { Ok(()) } else { Err(what.into()) }
+}
+
+/// Answers the question before something serious by holding its button.
+fn sure(s: &mut Shots<Pools>, button: &str) -> Result<(), String> {
+    s.rest();
+    let at = s.find(button).ok_or(format!("no {button}"))?.center();
+    s.hold(at, at);
+    s.wait(0.8);
+    s.let_go();
+    Ok(())
 }
 
 /// Changing, deleting, sending files, searching messages, and whole chats.
@@ -61,7 +77,7 @@ fn second(s: &mut Shots<Pools>) -> Result<(), String> {
     expect(s.app().chats[0].messages.last().is_some_and(|m| m.starred), "it is back with its star")?;
 
     // Photos and files on their way out.
-    let there = |name: &str| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(name);
+    let there = |name: &str| sources().join(name);
     let photo = there("art/demo/scene2.png");
     s.with(|a, ctx, shell| a.pack(ctx, shell, &photo));
     s.film_with("a photo to send", 12, 2)?;
@@ -232,7 +248,7 @@ fn third(s: &mut Shots<Pools>) -> Result<(), String> {
     expect(s.app().chats[1].messages.last().is_some_and(|m| m.expires < 0), "it is kept")?;
 
     // Several photos are one album.
-    let there = |name: &str| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(name);
+    let there = |name: &str| sources().join(name);
     for name in ["art/demo/scene1.png", "art/demo/scene2.png", "art/demo/scene3.png"] {
         let photo = there(name);
         s.with(|a, ctx, shell| a.pack(ctx, shell, &photo));
@@ -263,6 +279,12 @@ fn third(s: &mut Shots<Pools>) -> Result<(), String> {
     // Whole chats.
     s.right_click_on("Dad")?;
     s.press_on("Delete chat")?;
+    s.rest();
+    s.save("before a chat is deleted")?;
+    s.press_on("Hold to delete")?;
+    s.wait(1.0);
+    expect(!s.app().chats[2].gone, "a click deletes no chat")?;
+    sure(s, "Hold to delete")?;
     s.film_with("a chat is deleted", 12, 2)?;
     s.save("a chat is deleted")?;
     expect(s.app().chats[2].gone, "Dad is gone")?;
@@ -272,6 +294,7 @@ fn third(s: &mut Shots<Pools>) -> Result<(), String> {
     s.click_on("Sofia")?;
     s.right_click_on("Sofia")?;
     s.click_on("Clear chat")?;
+    sure(s, "Hold to clear")?;
     s.save("an empty chat")?;
     s.wait(7.0);
     s.click_on("Chats")?;
@@ -723,11 +746,28 @@ fn sixth(s: &mut Shots<Pools>) -> Result<(), String> {
     s.rest();
     s.save("someone in a group")?;
     s.click_on("Remove Ines from the group")?;
+    s.save("before someone is out")?;
+    sure(s, "Hold to remove")?;
+    s.rest();
     s.save("someone is out")?;
     expect(s.app().sheets.groups["Sunday climbers"].members.len() == 4, "one less")?;
     s.press_on("Undo")?;
     s.rest();
     expect(s.app().sheets.groups["Sunday climbers"].members.len() == 5, "everyone is back")?;
+    // Leaving only asks, and Cancel leads back.
+    let page = s.find("Group info").ok_or("no page")?.center();
+    s.scroll(page.x, page.y + 150.0, 2_000.0);
+    s.rest();
+    s.save("the end of a group")?;
+    s.click_on("Leave group")?;
+    s.rest();
+    s.save("before you leave")?;
+    s.press_on("Hold to leave")?;
+    s.wait(1.0);
+    expect(s.find("Hold to leave").is_some(), "a click leaves no group")?;
+    s.press_on("Cancel")?;
+    s.rest();
+    expect(s.find("Group info").is_some() && s.find("Sunday climbers").is_some(), "back in the group")?;
     s.key(Key::Escape);
     open(s, Page::Person("Maya".into()));
     s.save("a person")?;
@@ -745,6 +785,17 @@ fn sixth(s: &mut Shots<Pools>) -> Result<(), String> {
     s.click_on("Create group with 2 people")?;
     s.save("the group is there")?;
     s.click_on("Close Moss and stone")?;
+    // Without Undo, holding the button is enough.
+    s.app().undoes = false;
+    s.key(Key::Escape);
+    s.rest();
+    s.right_click_on("Flat 4B")?;
+    s.press_on("Leave group")?;
+    sure(s, "Hold to leave")?;
+    s.wait(0.6);
+    s.save("left without undo")?;
+    expect(s.find("Undo").is_none() && s.find("You left Flat 4B").is_some(), "left at once")?;
+    s.app().undoes = true;
     Ok(())
 }
 
@@ -936,6 +987,7 @@ fn thirteenth(s: &mut Shots<Pools>) -> Result<(), String> {
     s.rest();
     expect(s.app().pond.on && s.app().pond.page.is_none(), "one step back")?;
     s.press_on("Your profile")?;
+    expect(s.find("Starred messages").is_none(), "stars are in the search, not in the profile")?;
     s.rest();
     s.save("your profile")?;
     s.press_on("Hold to log out of this PC")?;
@@ -1166,7 +1218,7 @@ fn eighth(s: &mut Shots<Pools>) -> Result<(), String> {
     use crate::model::Kind;
     s.press_on("Maya")?;
     s.rest();
-    let photo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("art/demo/scene2.png");
+    let photo = sources().join("art/demo/scene2.png");
     s.with(|a, ctx, shell| a.pack(ctx, shell, &photo));
     s.wait(0.6);
     s.rest();
@@ -1232,7 +1284,7 @@ fn eighth(s: &mut Shots<Pools>) -> Result<(), String> {
     s.press_on("Lilac")?;
     s.rest();
     s.save("lilac words")?;
-    let wall = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("art/demo/scene1.png");
+    let wall = sources().join("art/demo/scene1.png");
     s.with(|a, _, sh| a.wall_chosen(sh, &id, wall.clone()));
     s.wait(1.0);
     s.rest();
@@ -1260,6 +1312,20 @@ fn ninth(s: &mut Shots<Pools>) -> Result<(), String> {
     s.wait(3.2);
     expect(s.app().line.now.as_ref().is_some_and(|c| c.stage == Stage::Talks), "Maya answers")?;
     s.save("talking to Maya")?;
+    // Carried by hand, all of it stays under the mouse.
+    let was = s.find("Make the call small").ok_or("missing call controls")?.center();
+    let from = was + vec2(-137.0, 118.0);
+    s.point(from.x, from.y);
+    s.step(&[Event::PointerDown]);
+    for n in 1..=6 {
+        s.step(&[Event::PointerMoved(from + vec2(10.0, 0.0) * n as f32)]);
+    }
+    s.step(&[]);
+    let now = s.find("Make the call small").ok_or("missing call controls")?.center();
+    expect((now.x - was.x - 60.0).abs() < 1.5, "the call doesn't trail behind the mouse")?;
+    s.save("the call is carried")?;
+    s.step(&[Event::PointerUp]);
+    s.wait(0.3);
     s.press_on("Mute yourself")?;
     s.wait(0.4);
     s.save("you are muted")?;
@@ -1363,6 +1429,30 @@ fn ninth(s: &mut Shots<Pools>) -> Result<(), String> {
     s.rest();
     expect(s.app().line.now.is_none(), "the call is over")?;
     s.save("after the call")?;
+    // Maya hangs up while both are seen: that is said in words.
+    s.press_on("Video call Maya")?;
+    s.wait(4.0);
+    s.save("before Maya hangs up")?;
+    s.with(|a, ctx, shell| a.call_test(ctx, shell, CallNews::Over(crate::model::How::Talked)));
+    s.film_with("Maya hangs up", 12, 3)?;
+    s.save("Maya ended the call")?;
+    expect(s.find("Maya ended the call").is_some(), "it says who ended it")?;
+    expect(s.find("Hang up").is_none(), "there is nothing left to hang up")?;
+    s.wait(3.5);
+    s.rest();
+    expect(s.app().line.now.is_none(), "the call goes by itself")?;
+    // The same while it is small, and with a broken connection.
+    s.press_on("Call Maya")?;
+    s.wait(4.0);
+    s.press_on("Make the call small")?;
+    s.wait(1.0);
+    s.with(|a, ctx, shell| a.call_test(ctx, shell, CallNews::Over(crate::model::How::Lost)));
+    s.wait(0.8);
+    s.save("the connection was lost")?;
+    expect(s.find("Connection lost").is_some(), "it says that it broke")?;
+    s.wait(3.5);
+    s.rest();
+    expect(s.app().line.now.is_none(), "the small call goes, too")?;
     // Several people without a group, and an address.
     s.press_on("Calls")?;
     s.press_on("New call")?;
@@ -1532,7 +1622,7 @@ fn tenth(s: &mut Shots<Pools>) -> Result<(), String> {
     s.rest();
 
     // A photo in HD, and back.
-    let photo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("art/demo/scene2.png");
+    let photo = sources().join("art/demo/scene2.png");
     s.with(|a, ctx, shell| a.pack(ctx, shell, &photo));
     s.wait(1.0);
     s.save("a photo in the usual size")?;
@@ -1549,7 +1639,7 @@ fn tenth(s: &mut Shots<Pools>) -> Result<(), String> {
     s.with(|a, ctx, _| {
         let time = crate::app::talk::now();
         let one = |id: &str, own: bool, kind: Kind, detail: &str| Message { id: id.into(), chat: "Sunday climbers".into(), sender: if own { people::ME.into() } else { "Ines".into() }, own, kind, detail: detail.into(), media: Some(Media { size: 25_000_000, width: 640, height: 400, ..Default::default() }), time, ..Default::default() };
-        let photo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("art/demo/scene1.png");
+        let photo = sources().join("art/demo/scene1.png");
         for mut m in [one("way 1", false, Kind::File, "Hut and routes.pdf"), one("way 2", true, Kind::File, "Rope list.zip"), one("way 3", true, Kind::Photo, "")] {
             if let Some(f) = m.media.as_mut().filter(|_| m.kind == Kind::Photo) {
                 f.file = Some(photo.clone());
@@ -1684,6 +1774,7 @@ fn eleventh(s: &mut Shots<Pools>) -> Result<(), String> {
     expect(s.app().choice.on(), "one is ticked")?;
     s.right_click_on("Maya")?;
     s.press_on("Clear chat")?;
+    sure(s, "Hold to clear")?;
     s.rest();
     expect(!s.app().choice.on() && s.find("Message Maya").is_some(), "the field is there again")?;
     s.press_on("Undo")?;
@@ -1990,6 +2081,28 @@ fn side(s: &mut Shots<Pools>) -> Result<(), String> {
     s.film_with("back to the window", 16, 3)?;
     s.save("a window again")?;
     expect(!s.shell().side_there(), "it is a window")?;
+    // The same keys go there and back.
+    s.ctrl('d');
+    expect(s.shell().side(), "Ctrl D leaves the window")?;
+    s.press_on("Open WA Glass")?;
+    s.rest();
+    // The star of the search is beside the words, not on them.
+    s.press_on("Search")?;
+    s.rest();
+    s.save("the search in the strip")?;
+    let (field, star) = (s.find("Find a chat or a message").ok_or("no field")?, s.find("Starred messages").ok_or("no star")?);
+    expect(field.max.x <= star.min.x + 1.0, "the star lies on the words of the search")?;
+    s.key(Key::Escape);
+    s.press_on("Back to the window")?;
+    let mut early = false;
+    for _ in 0..240 {
+        s.step(&[]);
+        early |= s.shell().side_there() && s.app().bars.value > 0.9;
+    }
+    expect(early, "the buttons are there before the window is still")?;
+    s.ctrl('d');
+    s.ctrl('d');
+    expect(!s.shell().side_there(), "Ctrl D brings the window back")?;
     s.click_on("Chats")?;
     Ok(())
 }

@@ -221,7 +221,7 @@ impl Pools {
             return;
         }
         if p.items.len() >= MOST {
-            shell.say(format!("No more than {MOST} at once"));
+            shell.say(format!("You can choose up to {MOST} at once"));
             return;
         }
         let size = match std::fs::metadata(path) {

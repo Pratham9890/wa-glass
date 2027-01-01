@@ -5,7 +5,7 @@ use glass_kit::prelude::*;
 
 use super::panel::Panel;
 use super::people::{INK, MILK};
-use super::tap;
+use super::{hold, tap};
 
 /// Where it stands.
 #[derive(Clone, Copy)]
@@ -289,6 +289,33 @@ pub fn other(ui: &mut Ui, text: &str) -> bool {
 /// One that takes something away.
 pub fn bad(ui: &mut Ui, text: &str) -> bool {
     button(ui, text, Color::hex(0xff8f80).alpha(0.22), Color::hex(0xffd2cb))
+}
+
+/// The same, but it has to be held until it is full. Returns `true` once.
+pub fn held(ui: &mut Ui, text: &str) -> bool {
+    let w = ui.available_width();
+    let r = ui.allocate(vec2(w, 40.0));
+    let id = ui.make_id(("form held", text));
+    let p = ui.interact(id, r, Sense::Click);
+    ui.ctx.focusable(id);
+    if let Some(n) = ui.access(id, Role::Button, r) {
+        n.label(text);
+    }
+    if p.hovered {
+        ui.ctx.cursor = Cursor::Pointer;
+    }
+    let live = ui.enabled;
+    let (t, full) = hold::fill(ui.ctx, id, live.then_some(&p));
+    let lit = ui.ctx.animate_bool(id.with("over"), p.hovered, Tuning::SNAP);
+    let l = fit(ui, text, &TextStyle::new(14.0).weight(Weight::Semibold), w - 20.0);
+    let (focus, time) = (ui.ctx.shows_focus(id), ui.ctx.time as f32);
+    let mut q = ui.painter();
+    hold::paint(&mut q, r, Corner::Radius(14.0), t, lit, time);
+    q.text_centered(r, &l, hold::WORDS, 1.0);
+    if focus {
+        q.stroke(r.expand(1.5), 15.0, 2.0, Color::WHITE);
+    }
+    full
 }
 
 fn button(ui: &mut Ui, text: &str, plate: Color, ink: Color) -> bool {

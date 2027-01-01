@@ -92,8 +92,8 @@ fn open(flow: EDataFlow, id: &str, call: bool, rate: u32, channels: u16) -> wind
 
 fn why(e: windows::core::Error, what: &str) -> String {
     match e.code().0 as u32 {
-        0x8007_0005 => format!("Windows does not let this app use the {what}. Look in Settings, Privacy."),
-        0x8007_0490 | 0x8889_0004 => format!("There is no {what}"),
+        0x8007_0005 => format!("Windows is blocking the {what} for this app. Allow it in Windows Settings, Privacy & security."),
+        0x8007_0490 | 0x8889_0004 => format!("No {what} found"),
         _ => format!("The {what} can't be used right now"),
     }
 }

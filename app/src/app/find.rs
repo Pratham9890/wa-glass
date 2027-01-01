@@ -157,7 +157,8 @@ impl Pools {
     /// `t` is how much the bars are there at all.
     pub(super) fn find_bar(&mut self, ctx: &mut Context, shell: &mut Shell, layer: usize, r: Rect, t: f32) {
         let w = self.find.wide.value.max(0.0);
-        if !shell.side_there() {
+        let side = shell.side();
+        if !side {
             self.filters(ctx, shell, layer, r, t);
         }
         let r = r.scale_from_center(t, t);
@@ -165,7 +166,7 @@ impl Pools {
         m.blur += 2.2;
         let mut g = Glass::new(r, Corner::Capsule, m);
         // In the strip the button is like the ones beside it, only the field is glass.
-        if shell.side_there() {
+        if side {
             g.presence = smoothstep(0.0, 0.35, w);
         }
         g.shapes[0].tint = Some(super::water::DARK.alpha(0.3 + 0.3 * w.min(1.0)));
@@ -197,7 +198,9 @@ impl Pools {
         let (held, enter) = (ui.ctx.focused(), ui.ctx.input.key(Key::Enter));
         let escape = ui.ctx.input.key(Key::Escape);
         let tall = ui.ctx.theme.control_height;
-        let (left, right) = (r.min.x + 44.0, r.max.x - 44.0);
+        // The star is there until something is typed, and nothing lies below it.
+        let star = self.find.text.is_empty() && !self.calls_on();
+        let (left, right) = (r.min.x + 44.0, r.max.x - if star { 84.0 } else { 44.0 });
         let mut text = Ui::new(ui.ctx, layer, id.with("in"), Rect { min: vec2(left, y - tall * 0.5), max: vec2(right.max(left + 8.0), y + tall * 0.5) });
         (text.surface, text.opacity, text.clip) = (ui.surface, ui.opacity, r);
         let before = self.find.text.clone();
@@ -207,7 +210,13 @@ impl Pools {
             n.label("Find a chat or a message");
         }
         if self.find.text.is_empty() {
-            let l = ui.layout_text(if self.calls_on() { "Find someone to call" } else { "Find chats and words" }, &TextStyle::new(ui.ctx.theme.body_size));
+            let style = TextStyle::new(ui.ctx.theme.body_size);
+            let mut l = ui.layout_text(if self.calls_on() { "Find someone to call" } else { "Find chats and messages" }, &style);
+            // By how wide it will be, so the words do not change on the way.
+            let whole = if side { r.width() } else { super::flow::search_field(shell.sheet_at, 1.0).width() };
+            if l.size.x > whole - 44.0 - (r.max.x - right) {
+                l = ui.layout_text("Search", &style);
+            }
             ui.painter().text(vec2(left + 1.0, y - l.size.y * 0.5), &l, Color::white(0.74));
         }
         if self.find.text != before {
@@ -224,7 +233,7 @@ impl Pools {
             ui.ctx.set_focus(Some(e.id));
             ui.ctx.request_repaint();
         }
-        if self.find.text.is_empty() && !self.calls_on() && tap(&mut ui, id.with("starred"), vec2(r.max.x - 62.0, y), 38.0, Icon::Star, "Starred messages", clear, Color::WHITE) {
+        if star && self.find.text.is_empty() && tap(&mut ui, id.with("starred"), vec2(r.max.x - 62.0, y), 38.0, Icon::Star, "Starred messages", clear, Color::WHITE) {
             self.list_open(super::list::What::Starred, r);
             ui.ctx.request_repaint();
         }
