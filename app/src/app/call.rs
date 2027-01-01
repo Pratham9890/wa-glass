@@ -16,6 +16,7 @@ use super::sheets::{Go, Page};
 use super::water::DARK;
 use super::{Pools, clips, form, tap};
 use crate::model::*;
+use crate::quality::Numbers;
 
 /// Nobody calls more people at once.
 pub const MOST: usize = 31;
@@ -86,6 +87,8 @@ pub struct Now {
     pub shut: bool,
     pub address: String,
     me: Film,
+    /// How good the pictures are, as it was measured last.
+    numbers: Option<Numbers>,
     gear: Option<Gear>,
     /// How loud you and they were just now, evened out.
     breath: [f32; 2],
@@ -107,6 +110,9 @@ pub struct OnCall {
     until: f64,
     asked: bool,
     pub notch: Notch,
+    /// Your picture may be larger than usual, and the numbers are shown.
+    pub hd: bool,
+    pub details: bool,
     moved: Vec2,
     cheers: bool,
     jobs: Jobs<()>,
@@ -117,8 +123,8 @@ pub struct OnCall {
 }
 
 impl OnCall {
-    pub fn new(ctx: &Context, notch: Notch) -> Self {
-        Self { place: None, out: Spring::new(1.0), until: 0.0, asked: false, notch, panel: Panel::default(), now: None, turn: 0, small: false, full: false, t: Spring::new(0.0), moved: Vec2::ZERO, cheers: false, jobs: Jobs::new(ctx), bell: None, wants: None }
+    pub fn new(ctx: &Context, notch: Notch, hd: bool, details: bool) -> Self {
+        Self { hd, details, place: None, out: Spring::new(1.0), until: 0.0, asked: false, notch, panel: Panel::default(), now: None, turn: 0, small: false, full: false, t: Spring::new(0.0), moved: Vec2::ZERO, cheers: false, jobs: Jobs::new(ctx), bell: None, wants: None }
     }
     /// Whether any of it can be seen.
     pub fn there(&self) -> bool {
@@ -143,6 +149,13 @@ impl Now {
             Stage::Talks => crate::link::length((time - self.talks.unwrap_or(time)) as u32),
             Stage::Over(why) => why.clone(),
         }
+    }
+    /// What was measured, in words. What nobody knows is not made up.
+    fn details(&self) -> Vec<String> {
+        let Some(n) = &self.numbers else { return vec!["Measuring the video".into()] };
+        let words = |f: Option<crate::quality::Flow>| f.map_or("no video".into(), |f| f.words());
+        let theirs = if self.group { "not measured in group calls".into() } else { words(n.receiving) };
+        vec![format!("Sending {}", words(n.sending)), format!("Receiving {theirs}")]
     }
     fn guest(&mut self, who: &str) -> &mut Guest {
         // A call with one person has only one who can be meant.
@@ -254,7 +267,7 @@ impl Pools {
         if !self.made_up {
             let (mut g, wires) = Gear::start(&self.voice.mic, &self.voice.speaker, self.line.jobs.tell());
             if video {
-                g.camera(Some(&self.voice.camera));
+                g.camera(Some(&self.voice.camera), self.line.hd && !group);
             }
             gear = Some(g);
             self.ask_of(n, Ask::Dial { turn, to, video, wires });
@@ -282,6 +295,7 @@ impl Pools {
             shut: false,
             address,
             me: None,
+            numbers: None,
             gear,
             breath: [0.0; 2],
         });
@@ -381,11 +395,12 @@ impl Pools {
             CallNews::NoCamera => {
                 c.camera = false;
                 if let Some(g) = &mut c.gear {
-                    g.camera(None);
+                    g.camera(None, false);
                 }
                 self.trash.extend(c.me.take().map(|f| f.0));
                 shell.say("They answered without video");
             }
+            CallNews::Numbers(n) => c.numbers = Some(n),
             CallNews::Door { who, lead, shut } => (c.waiting, c.lead, c.shut) = (who, lead, shut),
             CallNews::Over(how) => {
                 let long = c.says(time);
@@ -410,7 +425,7 @@ impl Pools {
 
     /// Changes something in the call, here and for the others.
     pub(super) fn call_do(&mut self, what: CallDo) {
-        let camera = self.voice.camera.clone();
+        let (camera, hd) = (self.voice.camera.clone(), self.line.hd);
         let Some(c) = &mut self.line.now else { return };
         match &what {
             CallDo::Mute(on) => {
@@ -426,7 +441,7 @@ impl Pools {
                 if c.camera != *on { self.teller.sounds.play(if *on { Cue::SwitchOn } else { Cue::SwitchOff }); }
                 c.camera = *on;
                 if let Some(g) = &mut c.gear {
-                    g.camera(on.then_some(&camera));
+                    g.camera(on.then_some(&camera), hd && !c.group);
                 }
                 if !on {
                     self.trash.extend(c.me.take().map(|f| f.0));
@@ -690,10 +705,11 @@ impl Pools {
             let name = if c.who.is_empty() { c.name.clone() } else { name };
             let over = matches!(c.stage, Stage::Over(_));
             let foot = all.max.y - 48.0;
+            let numbers = if self.line.details && !over && (films > 0 || c.me.is_some()) { c.details() } else { Vec::new() };
             if let Some(film) = alone {
-                self.call_picture(ui, all, film);
+                self.call_picture(ui, all, film, if numbers.is_empty() { 84.0 } else { 124.0 });
             } else if c.group && !c.guests.is_empty() {
-                self.call_tiles(ui, Rect { min: vec2(all.min.x + 16.0, all.min.y + 62.0), max: vec2(all.max.x - 16.0, foot - 44.0) });
+                self.call_tiles(ui, Rect { min: vec2(all.min.x + 16.0, all.min.y + if numbers.is_empty() { 62.0 } else { 96.0 }), max: vec2(all.max.x - 16.0, foot - 44.0) });
             } else {
                 self.call_drop(ui, all, &name);
             }
@@ -707,6 +723,15 @@ impl Pools {
                 let mut p = ui.painter();
                 p.text(all.min + vec2(20.0, 13.0), &a, Color::WHITE);
                 p.text(all.min + vec2(20.0, 33.0), &b, Color::white(0.82));
+                // Both directions below it, if somebody wants to know.
+                for (k, line) in numbers.iter().enumerate() {
+                    let at = all.min + vec2(20.0, 54.0 + 17.0 * k as f32);
+                    let l = fit(ui, line, &TextStyle::new(11.5), all.width() - 40.0);
+                    ui.painter().text(at, &l, Color::white(0.82));
+                    if let Some(n) = ui.access(Id::new(("call numbers", k)), Role::Label, Rect::from_min_size(at, l.size)) {
+                        n.label(line.clone());
+                    }
+                }
             }
             if let Some(n) = ui.access(Id::new("call says"), Role::Label, all) {
                 n.label(format!("{name}, {says}"));
@@ -745,7 +770,7 @@ impl Pools {
     }
 
     /// One picture that fills the sheet, darker where words are.
-    fn call_picture(&self, ui: &mut Ui, all: Rect, (i, (w, h)): (ImageId, (u32, u32))) {
+    fn call_picture(&self, ui: &mut Ui, all: Rect, (i, (w, h)): (ImageId, (u32, u32)), top: f32) {
         let r = all.shrink(1.0);
         let shape = w as f32 / h.max(1) as f32;
         let mut p = ui.painter();
@@ -761,7 +786,7 @@ impl Pools {
         let (dark, clear) = (Color::black(0.55), Color::black(0.0));
         let m = p.add_mask(r, 29.0, false, Feather::default());
         p.with_mask(m, |p| {
-            p.gradient(Rect { min: r.min, max: vec2(r.max.x, r.min.y + 84.0) }, 0.0, dark, clear, up);
+            p.gradient(Rect { min: r.min, max: vec2(r.max.x, r.min.y + top) }, 0.0, dark, clear, up);
             p.gradient(Rect { min: vec2(r.min.x, r.max.y - 120.0), max: r.max }, 0.0, clear, dark, up);
         });
     }

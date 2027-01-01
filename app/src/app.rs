@@ -439,7 +439,7 @@ impl GlassApp for Pools {
             side: side::Side::new(shell),
             blocked: HashSet::new(),
             trash: Vec::new(),
-            line: call::OnCall::new(ctx, if shell.settings.get("call notch").is_some_and(|s| s == "click") { call::Notch::Click } else { call::Notch::Point }),
+            line: call::OnCall::new(ctx, if shell.settings.get("call notch").is_some_and(|s| s == "click") { call::Notch::Click } else { call::Notch::Point }, shell.settings.read("call hd").unwrap_or(false), shell.settings.read("call details").unwrap_or(false)),
             calls_at: HashMap::new(),
             calls_now: None,
             board: Default::default(),

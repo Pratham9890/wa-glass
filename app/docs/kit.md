@@ -277,7 +277,7 @@ let mut w = film::Writer::new(&file, 640, 640, 2_000_000, Some(48000))?;  // pic
 film::convert(&from, &to, 1280, |part| true)?;           // into an mp4 others can play, false stops it
 
 let c = live::Camera::start("", 1280, |picture| {}, |why| {});     // live::cameras() lists them
-let mut coder = live::Coder::new(640, 480, 30, 900_000)?;          // H.264 for a call: code, whole, bits
+let mut coder = live::Coder::new(640, 480, 30, 900_000)?;          // H.264 for a call: code, whole, bits (says if it can't)
 let mut seer = live::Seer::new()?;                       // and back into pictures: see
 live::fill(&p, 480, 480, true);  live::fit(&p, 1280, 720, false);  live::turned(p, 1);
 ```
