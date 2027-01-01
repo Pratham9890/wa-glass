@@ -2163,6 +2163,9 @@ pub fn script(s: &mut Shots<Pools>) -> Result<(), String> {
     s.film("a drop opens")?;
     s.save("one chat")?;
     expect(s.app().shown.open == [0], "Maya is open")?;
+    if std::env::var("SHOTS_ONLY").as_deref() == Ok("smoke") {
+        return Ok(());
+    }
 
     s.press_on("Sunday climbers")?;
     s.film("a second one")?;
