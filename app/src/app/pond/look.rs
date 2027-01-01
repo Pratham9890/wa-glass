@@ -168,7 +168,7 @@ impl Pools {
 
         self.look_wall(b, shell, &wall);
 
-        // Three smaller things below.
+        // Four smaller things below.
         let look = &mut pond.look;
         let mut at = b.at(66.0, 334.0);
         let mut chip = |b: &mut Board, name: &str, on: bool| {
@@ -191,6 +191,11 @@ impl Pools {
             shell.settings.set("keep archived", self.keep_archived);
             self.ask(Ask::KeepArchived(self.keep_archived));
             pond.say = if self.keep_archived { "Archived chats stay archived when a message comes" } else { "Archived chats come back when a message comes" }.into();
+        }
+        if chip(b, "Undo for 6 seconds", self.undoes) {
+            self.undoes = !self.undoes;
+            shell.settings.set("undo", self.undoes);
+            pond.say = if self.undoes { "Leaving, deleting and reporting can be undone for 6 seconds" } else { "Leaving, deleting and reporting happen at once after you hold the button" }.into();
         }
         look.beads.iter_mut().fold(false, |m, d| d.step(b.ctx, dt) | m) | look.size.step(b.ctx, dt) | look.spread.step(b.ctx, dt) | look.dip.step(b.ctx, dt)
     }

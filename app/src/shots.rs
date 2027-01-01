@@ -10,6 +10,16 @@ fn expect(ok: bool, what: &str) -> Result<(), String> {
     if ok { Ok(()) } else { Err(what.into()) }
 }
 
+/// Answers the question before something serious by holding its button.
+fn sure(s: &mut Shots<Pools>, button: &str) -> Result<(), String> {
+    s.rest();
+    let at = s.find(button).ok_or(format!("no {button}"))?.center();
+    s.hold(at, at);
+    s.wait(0.8);
+    s.let_go();
+    Ok(())
+}
+
 /// Changing, deleting, sending files, searching messages, and whole chats.
 fn second(s: &mut Shots<Pools>) -> Result<(), String> {
     s.click_on("Chats")?;
@@ -263,6 +273,12 @@ fn third(s: &mut Shots<Pools>) -> Result<(), String> {
     // Whole chats.
     s.right_click_on("Dad")?;
     s.press_on("Delete chat")?;
+    s.rest();
+    s.save("before a chat is deleted")?;
+    s.press_on("Hold to delete")?;
+    s.wait(1.0);
+    expect(!s.app().chats[2].gone, "a click deletes no chat")?;
+    sure(s, "Hold to delete")?;
     s.film_with("a chat is deleted", 12, 2)?;
     s.save("a chat is deleted")?;
     expect(s.app().chats[2].gone, "Dad is gone")?;
@@ -272,6 +288,7 @@ fn third(s: &mut Shots<Pools>) -> Result<(), String> {
     s.click_on("Sofia")?;
     s.right_click_on("Sofia")?;
     s.click_on("Clear chat")?;
+    sure(s, "Hold to clear")?;
     s.save("an empty chat")?;
     s.wait(7.0);
     s.click_on("Chats")?;
@@ -723,11 +740,28 @@ fn sixth(s: &mut Shots<Pools>) -> Result<(), String> {
     s.rest();
     s.save("someone in a group")?;
     s.click_on("Remove Ines from the group")?;
+    s.save("before someone is out")?;
+    sure(s, "Hold to remove")?;
+    s.rest();
     s.save("someone is out")?;
     expect(s.app().sheets.groups["Sunday climbers"].members.len() == 4, "one less")?;
     s.press_on("Undo")?;
     s.rest();
     expect(s.app().sheets.groups["Sunday climbers"].members.len() == 5, "everyone is back")?;
+    // Leaving only asks, and Cancel leads back.
+    let page = s.find("Group info").ok_or("no page")?.center();
+    s.scroll(page.x, page.y + 150.0, 2_000.0);
+    s.rest();
+    s.save("the end of a group")?;
+    s.click_on("Leave group")?;
+    s.rest();
+    s.save("before you leave")?;
+    s.press_on("Hold to leave")?;
+    s.wait(1.0);
+    expect(s.find("Hold to leave").is_some(), "a click leaves no group")?;
+    s.press_on("Cancel")?;
+    s.rest();
+    expect(s.find("Group info").is_some() && s.find("Sunday climbers").is_some(), "back in the group")?;
     s.key(Key::Escape);
     open(s, Page::Person("Maya".into()));
     s.save("a person")?;
@@ -745,6 +779,17 @@ fn sixth(s: &mut Shots<Pools>) -> Result<(), String> {
     s.click_on("Create group with 2 people")?;
     s.save("the group is there")?;
     s.click_on("Close Moss and stone")?;
+    // Without Undo, holding the button is enough.
+    s.app().undoes = false;
+    s.key(Key::Escape);
+    s.rest();
+    s.right_click_on("Flat 4B")?;
+    s.press_on("Leave group")?;
+    sure(s, "Hold to leave")?;
+    s.wait(0.6);
+    s.save("left without undo")?;
+    expect(s.find("Undo").is_none() && s.find("Flat 4B").is_none(), "left at once")?;
+    s.app().undoes = true;
     Ok(())
 }
 
@@ -1681,6 +1726,7 @@ fn eleventh(s: &mut Shots<Pools>) -> Result<(), String> {
     expect(s.app().choice.on(), "one is ticked")?;
     s.right_click_on("Maya")?;
     s.press_on("Clear chat")?;
+    sure(s, "Hold to clear")?;
     s.rest();
     expect(!s.app().choice.on() && s.find("Message Maya").is_some(), "the field is there again")?;
     s.press_on("Undo")?;

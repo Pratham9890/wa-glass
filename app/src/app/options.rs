@@ -2,8 +2,8 @@
 
 use glass_kit::prelude::*;
 
-use super::change::Wipe;
 use super::sheets::Page;
+use super::sure::Sure;
 use super::{Pools, flow, talk};
 use crate::model::{Ask, is_channel, is_chat};
 
@@ -116,14 +116,15 @@ impl Pools {
                 let home = Rect::from_center_size(self.flow.blobs[k].head(), Vec2::splat(44.0));
                 self.page_open(Page::Look(id), home);
             }
-            "Leave group" => self.leave_group(ctx, shell, &id),
+            "Leave group" => self.ask_sure(k, Sure::Leave(id)),
             "Edit contact name" | "Add to contacts" => {
                 let home = Rect::from_center_size(self.flow.blobs[k].head(), Vec2::splat(44.0));
                 self.name_open(k, home);
             }
-            "Report" => self.wipe(ctx, shell, k, Wipe::Report),
-            "Clear chat" => self.wipe(ctx, shell, k, Wipe::Clear),
-            "Delete chat" => self.wipe(ctx, shell, k, Wipe::Delete),
+            "Report" => self.ask_sure(k, Sure::Report(id)),
+            "Clear chat" => self.ask_sure(k, Sure::Clear(id)),
+            "Delete chat" => self.ask_sure(k, Sure::Delete(id)),
+            "Block" => self.ask_sure(k, Sure::Block(id)),
             "Pin chat" | "Unpin" => {
                 row.pinned = !row.pinned;
                 let on = row.pinned;
@@ -173,8 +174,14 @@ impl Pools {
                 self.hide_some();
                 self.dirty = true;
             }
-            _ => self.block(shell, &id, !blocked),
+            _ => self.block(shell, &id, false),
         }
+    }
+
+    /// The question comes out of the chat it is about.
+    fn ask_sure(&mut self, k: usize, what: Sure) {
+        let home = Rect::from_center_size(self.flow.blobs[k].head(), Vec2::splat(44.0));
+        self.page_open(Page::Sure(what), home);
     }
 
     /// Archived chats and ids that are gone have no drop. The first one
