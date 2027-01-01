@@ -36,6 +36,20 @@ jobs:
       - name: Build the Windows executable
         run: cargo +stable build --locked --release --bin wa-glass
 
+      - name: Verify the executable contains the tray icon
+        run: |
+          Add-Type -TypeDefinition @'
+          using System.Runtime.InteropServices;
+          public static class IconCheck {
+              [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+              public static extern uint ExtractIconEx(string path, int index, System.IntPtr large, System.IntPtr small, uint count);
+          }
+          '@
+          $exe = (Resolve-Path target/release/wa-glass.exe).Path
+          if ([IconCheck]::ExtractIconEx($exe, -1, [IntPtr]::Zero, [IntPtr]::Zero, 0) -ne 1) {
+            throw "Expected one embedded WA Glass icon group"
+          }
+
       - name: Upload WA Glass
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
