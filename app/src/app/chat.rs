@@ -1495,14 +1495,14 @@ fn bare_photo(m: &Message) -> bool {
     m.text.is_empty() && m.quote.is_none() && !m.forwarded
 }
 
-/// How large a photo is in a chat. It keeps its shape, unless it is very long
-/// or very high: then the middle of it is shown.
+/// How large a photo or a video is in a chat. It has its own shape, only of
+/// one that is extremely long or high the middle is shown.
 fn photo_size(inner: f32, aspect: f32) -> Vec2 {
     let high: f32 = if inner > 700.0 { 320.0 } else { 210.0 };
     // One that was taken upright may be higher, so nothing is cut off it.
     let most = if aspect < 0.8 { high * 1.3 } else { high };
-    let h = (inner / aspect.max(0.1)).clamp(96.0, most);
-    vec2((h * aspect).clamp(inner.min(high) * 0.6, inner).round(), h.round())
+    let h = (inner / aspect.max(0.1)).clamp(64.0, most);
+    vec2((h * aspect).clamp(inner.min(96.0), inner).round(), h.round())
 }
 
 fn thumb(r: Rect, row: &Row) -> Rect {
