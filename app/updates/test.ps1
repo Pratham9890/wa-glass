@@ -5,7 +5,8 @@
 param([Parameter(Mandatory)] [string] $Old, [Parameter(Mandatory)] [string] $New, [Parameter(Mandatory)] [string] $Key)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-$root = Join-Path ([IO.Path]::GetTempPath()) "updates $PID"
+# The usual folder may have a short name there, which no process is listed with.
+$root = Join-Path $(if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [IO.Path]::GetTempPath() }) "updates $PID"
 $site = Join-Path $root 'site'
 $null = New-Item -ItemType Directory "$site\latest\download"
 $data = Join-Path $env:LOCALAPPDATA 'WA Glass'
@@ -32,7 +33,8 @@ function Wait-For($what, [scriptblock] $when, $seconds = 90) {
     "  ok: $what"
 }
 function Get-Sum($file) { try { (Get-FileHash $file -Algorithm SHA256).Hash } catch { '' } }
-function Get-Running($exe) { @(Get-Process wa-glass -ErrorAction Ignore | Where-Object { $_.Path -eq $exe }) }
+# The comma keeps it a list, also with one or none in it.
+function Get-Running($exe) { , @(Get-Process wa-glass -ErrorAction Ignore | Where-Object { $_.Path -eq $exe }) }
 function Close-App($exe) {
     $all = Get-Running $exe
     if ($all.Count -ne 1) { Show-State; throw "FAILED: one app should run, not $($all.Count)" }
@@ -171,5 +173,5 @@ class Broken { static int Main(string[] a) {
 }
 finally {
     Stop-Process $server -ErrorAction Ignore
-    Get-Process wa-glass, helper -ErrorAction Ignore | Stop-Process -Force
+    Get-Process wa-glass, helper -ErrorAction Ignore | Where-Object { $_.Path -like "$root\*" -or $_.Path -like "$env:LOCALAPPDATA\*WA Glass\*" } | Stop-Process -Force
 }

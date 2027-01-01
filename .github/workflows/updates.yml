@@ -89,6 +89,16 @@ jobs:
           installer\package.ps1 -Compiler "$env:RUNNER_TEMP\inno\ISCC.exe" -Out "$env:RUNNER_TEMP\new"
           Copy-Item target\release\wa-glass.exe "$env:RUNNER_TEMP\new"
 
+      - name: Keep the two versions, to try the test somewhere else
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: Two-versions-for-the-test
+          path: |
+            ${{ runner.temp }}/old
+            ${{ runner.temp }}/new
+            ${{ runner.temp }}/key.pem
+          retention-days: 2
+
       - name: Update, go back, and try broken updates
         timeout-minutes: 15
         run: updates\test.ps1 -Old "$env:RUNNER_TEMP\old" -New "$env:RUNNER_TEMP\new" -Key "$env:RUNNER_TEMP\key.pem"
