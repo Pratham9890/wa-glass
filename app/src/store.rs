@@ -258,6 +258,36 @@ impl Store {
         Ok(Self { db, sought: Arc::default() })
     }
 
+    /// The files of an account are written down with their whole path. When the
+    /// folder of a portable app was moved, or came from an installed one, they
+    /// are looked for in `folder`, where the account is now. Call it before
+    /// anything reads or deletes files.
+    pub fn settle(&self, folder: &Path) -> Result<(), String> {
+        // Where the account was the last time.
+        let note = folder.join("place.txt");
+        let now = folder.to_string_lossy().into_owned();
+        if std::fs::read_to_string(&note).is_ok_and(|t| t == now) {
+            return Ok(());
+        }
+        let key = folder.file_name().ok_or("The account is in no folder")?.to_string_lossy();
+        let mark = format!("\\accounts\\{}\\", key.to_ascii_lowercase());
+        let new = format!("{now}\\");
+        self.db
+            .ask(move |c| {
+                let tx = c.transaction()?;
+                for (table, column) in [("messages", "file"), ("people", "face"), ("chats", "wall")] {
+                    let at = format!("instr(replace(lower({column}), '/', '\\'), ?1)");
+                    let sql = format!("UPDATE {table} SET {column} = ?2 || substr({column}, {at} + length(?1)) WHERE {at} > 0 AND substr({column}, 1, length(?2)) <> ?2");
+                    tx.execute(&sql, params![mark, new])?;
+                }
+                tx.commit()
+            })
+            .map_err(|e| format!("The files of this account can't be found again: {e}"))?;
+        // Without the note this is only done once more.
+        let _ = std::fs::write(note, now);
+        Ok(())
+    }
+
     // ----- waits for the answer: never call these in `frame` -----
 
     /// All chats, the one that was used last first.
@@ -1870,6 +1900,33 @@ mod tests {
         store.merge("old@s.whatsapp.net", MAYA).unwrap();
         assert_eq!(store.chat(MAYA).unwrap().unwrap().draft, "new words");
         assert_eq!(store.messages(MAYA, None, 5).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn files_are_found_after_the_folder_was_moved() {
+        let folder = folder("moved").join("Dätä").join("accounts").join("account-7");
+        let store = Store::open(&folder).unwrap();
+        store.add(["a", "b", "c", "d"].map(|id| said(MAYA, MAYA, id, 1, "")).to_vec()).unwrap();
+        let here = folder.join("media").join("b.jpg");
+        store.set_file(MAYA, "a", Path::new(r"E:\Öld\Data\Accounts\account-7\media\a.jpg")).unwrap();
+        store.set_file(MAYA, "b", &here).unwrap();
+        // Something else, and another account whose name only starts the same.
+        store.set_file(MAYA, "c", Path::new(r"E:\photos\c.jpg")).unwrap();
+        store.set_file(MAYA, "d", Path::new(r"E:\Data\accounts\account-77\media\d.jpg")).unwrap();
+        store.change_people(vec![PersonChange { id: MAYA.into(), face: Some(r"E:\Data\accounts\account-7\faces\m.jpg".into()), ..PersonChange::default() }]).unwrap();
+        store.db.ask(|c| c.execute("UPDATE chats SET wall = ?1", params![r"E:\Data\accounts\account-7\walls\w.jpg"])).unwrap();
+        let file = |id: &str| store.message(MAYA, id).unwrap().unwrap().media.unwrap().file.unwrap();
+        // The second time nothing is left to do.
+        for _ in 0..2 {
+            store.settle(&folder).unwrap();
+            assert_eq!(file("a"), folder.join("media").join("a.jpg"));
+            assert_eq!(file("b"), here);
+            assert_eq!(file("c"), PathBuf::from(r"E:\photos\c.jpg"));
+            assert_eq!(file("d"), PathBuf::from(r"E:\Data\accounts\account-77\media\d.jpg"));
+            assert_eq!(store.person(MAYA).unwrap().unwrap().face, Some(folder.join("faces").join("m.jpg")));
+            assert_eq!(PathBuf::from(store.chat(MAYA).unwrap().unwrap().wall), folder.join("walls").join("w.jpg"));
+            std::fs::remove_file(folder.join("place.txt")).unwrap();
+        }
     }
 
     #[test]

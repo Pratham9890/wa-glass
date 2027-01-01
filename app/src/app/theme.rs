@@ -55,6 +55,18 @@ impl Walls {
     }
 }
 
+/// The picture behind all chats. It is always a copy in the folder with the
+/// data, and that of a portable app may have moved since it was chosen.
+pub fn usual_file(shell: &Shell) -> String {
+    let file = shell.settings.get("wall").unwrap_or_default();
+    if glass_kit::place::portable() { moved_wall(&shell.folder, file) } else { file.to_string() }
+}
+
+fn moved_wall(folder: &std::path::Path, file: &str) -> String {
+    let name = std::path::Path::new(file).file_name();
+    name.map_or(String::new(), |n| folder.join(n).to_string_lossy().into_owned())
+}
+
 impl Pools {
     /// The color of your words in this chat.
     pub(super) fn paint_of(&self, k: usize) -> Color {
@@ -242,6 +254,13 @@ mod tests {
             let ratio = 1.05 / (light(sheet.lerp(c, glass.a)) + 0.05);
             assert!(ratio > 4.5, "{name}: {ratio}");
         }
+    }
+
+    #[test]
+    fn the_wallpaper_moves_with_the_app() {
+        let here = std::path::Path::new(r"F:\WA Glass\Data");
+        assert_eq!(moved_wall(here, r"E:\old\Data\behind 5.jpg"), r"F:\WA Glass\Data\behind 5.jpg");
+        assert_eq!(moved_wall(here, ""), "");
     }
 
     #[test]

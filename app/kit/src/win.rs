@@ -214,11 +214,19 @@ pub fn only_one(name: &str) -> bool {
         if m.is_err() || GetLastError() != ERROR_ALREADY_EXISTS {
             return true;
         }
-        if let Ok(h) = FindWindowW(None, &HSTRING::from(name)) {
-            show(h.0 as isize);
-        }
+        bring(name);
         false
     }
+}
+
+/// Shows the window with this title, if there is one.
+pub(crate) fn bring(title: &str) -> bool {
+    // SAFETY: the text outlives the call.
+    let found = unsafe { FindWindowW(None, &HSTRING::from(title)) };
+    if let Ok(h) = found {
+        show(h.0 as isize);
+    }
+    found.is_ok()
 }
 
 fn window(h: isize) -> HWND {

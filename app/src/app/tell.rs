@@ -143,7 +143,10 @@ impl Pools {
         let icon = shell.folder.join("icon.png");
         std::thread::spawn(move || {
             let _ = std::fs::write(&icon, include_bytes!("../../art/icon.png"));
-            let _ = tray::register("WA Glass", Some(&icon));
+            // Windows keeps one name and icon for each, so a portable one does
+            // not change what belongs to the one that is installed.
+            let name = if glass_kit::place::portable() { "WA Glass Portable" } else { "WA Glass" };
+            let _ = tray::register(name, Some(&icon));
         });
         if std::env::args().any(|a| a == "--hidden") {
             self.go_into_tray(shell);

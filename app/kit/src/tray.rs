@@ -678,7 +678,10 @@ pub fn withdraw(group: &str) {
 
 /// The key of the programs that start with the user, and the name of this one.
 const RUN: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
-const NAMED: PCWSTR = w!("WA Glass");
+/// A portable one has another name and leaves the one that is installed alone.
+fn named() -> PCWSTR {
+    if crate::place::portable() { w!("WA Glass Portable") } else { w!("WA Glass") }
+}
 
 /// Says what Windows starts for this app, with the quoted path of this exe and
 /// `--hidden`. With `None` it only reads: `true` when it is on and starts this
@@ -699,7 +702,7 @@ pub fn autostart(on: Option<bool>) -> bool {
                     return false;
                 }
                 let value: Vec<u8> = order.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect();
-                let done = RegSetValueExW(key, NAMED, 0, REG_SZ, Some(&value)).0 == ERROR_SUCCESS.0;
+                let done = RegSetValueExW(key, named(), 0, REG_SZ, Some(&value)).0 == ERROR_SUCCESS.0;
                 let _ = RegCloseKey(key);
                 done
             }
@@ -708,7 +711,7 @@ pub fn autostart(on: Option<bool>) -> bool {
                 if RegOpenKeyExW(HKEY_CURRENT_USER, RUN, 0, KEY_SET_VALUE, &mut key).0 != ERROR_SUCCESS.0 {
                     return false;
                 }
-                let gone = RegDeleteValueW(key, NAMED);
+                let gone = RegDeleteValueW(key, named());
                 let _ = RegCloseKey(key);
                 // Nothing there is as good as taken away.
                 gone.0 == ERROR_SUCCESS.0 || gone == ERROR_FILE_NOT_FOUND
@@ -727,7 +730,7 @@ fn started() -> Option<String> {
         RegGetValueW(
             HKEY_CURRENT_USER,
             RUN,
-            NAMED,
+            named(),
             RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ,
             Some(&mut kind),
             Some(value.as_mut_ptr().cast()),
