@@ -996,7 +996,7 @@ impl Inner {
         match event {
             Event::PairingQrCode(q) if !self.by_phone.load(SeqCst) => self.say(News::Login(Login::Qr(q.code.to_string()))),
             Event::PairingCode(c) => self.say(News::Login(Login::Code(c.code.to_string()))),
-            Event::PairingCodeError(_) => self.say(News::Login(Login::Failed("WhatsApp gives no code for this number right now. Check the number, or use the QR code.".into()))),
+            Event::PairingCodeError(_) => self.say(News::Login(Login::Failed("WhatsApp won't send a code for this number right now. Check the number, or use the QR code.".into()))),
             Event::PairingQrCodesExhausted(_) => self.say(News::Login(Login::RanOut)),
             Event::PairSuccess(_) => {
                 self.fresh.store(true, SeqCst);
@@ -1535,7 +1535,7 @@ impl Inner {
                     Some(o) => o,
                     // Without its file only the words below it would arrive.
                     None if message.raw.is_empty() && matches!(message.kind, Kind::Photo | Kind::Video | Kind::Voice | Kind::Sticker | Kind::File | Kind::Once) => {
-                        return self.gave_up(&message, "The file of this message is not on this PC any more. Choose it again.");
+                        return self.gave_up(&message, "The file of this message is no longer on this PC. Choose it again.");
                     }
                     None => {
                         let mut out = match context {
@@ -1730,7 +1730,7 @@ impl Inner {
             self.message_row(&chat, &id);
         } else {
             if client.chat_actions().delete_message_for_me(&target, true, Some(old.time)).await.is_err() {
-                return self.say(News::Problem("That message could not be deleted here".into()));
+                return self.say(News::Problem("That message couldn't be deleted on this PC".into()));
             }
             if self.store.remove(&chat, &id).is_ok() {
                 self.drop_files(files);
@@ -1927,7 +1927,7 @@ impl Inner {
         let Ok(Some(client)) = tokio::time::timeout(Duration::from_secs(30), self.ready()).await else {
             return Err("There is no connection right now".into());
         };
-        let Some(message) = self.store.message(chat, id).ok().flatten() else { return Err("That message is not on this PC any more".into()) };
+        let Some(message) = self.store.message(chat, id).ok().flatten() else { return Err("That message is no longer on this PC".into()) };
         if message.raw.is_empty() {
             return Err("There is nothing to download for this message".into());
         }
@@ -1969,7 +1969,7 @@ impl Inner {
 
     /// Asks the phone for a file the server no longer has, then fetches it.
     async fn again(&self, client: &Client, chat: &str, id: &str, message: &Message, base: &wa::Message, file: &Path) -> Result<(), String> {
-        let gone = || "WhatsApp does not have this file any more. Ask the sender to send it again".to_string();
+        let gone = || "WhatsApp no longer has this file. Ask the sender to send it again.".to_string();
         let (key, kind, sha, len) = media_of(base).ok_or_else(gone)?;
         let chat_jid = Jid::from_str(chat).map_err(|_| gone())?;
         let message_id = MessageId::new(id).map_err(|_| gone())?;
@@ -2002,7 +2002,7 @@ impl Inner {
                 self.say(News::Problem("There is no connection right now, so nothing was deleted".into()));
                 self.say(News::Cleared { chat, upto: 0, starred: false, whole: false });
             } else if let Ask::Report { .. } = ask {
-                self.say(News::Problem("There is no connection right now, the report was not sent".into()));
+                self.say(News::Problem("There is no connection right now, so the report wasn't sent".into()));
             } else if matches!(ask, Ask::GroupChange { .. } | Ask::NewGroup { .. } | Ask::Join(_) | Ask::SetPrivacy { .. } | Ask::Yourself(_) | Ask::ShareWall(_) | Ask::CallAddress { .. } | Ask::Refuse { .. }) {
                 self.say(News::Problem("There is no connection right now, so nothing was changed".into()));
             }
@@ -2107,9 +2107,9 @@ impl Inner {
                         Lookup::Found(id)
                     }
                     Ok(UsernameLookup::NotFound) => Lookup::Nobody,
-                    Ok(_) if key.is_some() => Lookup::Failed("That key is not the right one".into()),
-                    Ok(_) => Lookup::Failed("They ask for their key. Type it after the name.".into()),
-                    Err(_) => Lookup::Failed("WhatsApp did not answer. Try again in a moment.".into()),
+                    Ok(_) if key.is_some() => Lookup::Failed("That username key is wrong".into()),
+                    Ok(_) => Lookup::Failed("This username needs a key. Type it after the name.".into()),
+                    Err(_) => Lookup::Failed("WhatsApp didn't answer. Try again in a moment.".into()),
                 };
                 self.say(News::Lookup { phone: name, found });
             }
@@ -2127,7 +2127,7 @@ impl Inner {
                         }
                         None => Lookup::Nobody,
                     },
-                    Err(_) => Lookup::Failed("WhatsApp did not answer. Try again in a moment.".into()),
+                    Err(_) => Lookup::Failed("WhatsApp didn't answer. Try again in a moment.".into()),
                 };
                 self.say(News::Lookup { phone, found });
             }
@@ -2210,7 +2210,7 @@ impl Inner {
                 let Ok(jid) = Jid::from_str(&chat) else { return };
                 let last = self.store.newest_of_others(&chat, 1).unwrap_or_default().pop();
                 let Some(m) = last.and_then(|l| self.store.message(&chat, &l.0).ok().flatten()) else {
-                    return self.say(News::Problem("There is no message from them to report".into()));
+                    return self.say(News::Problem("There is no message from them to report yet".into()));
                 };
                 let group = jid.is_group();
                 let mut r = whatsapp_rust::SpamReportRequest::default();

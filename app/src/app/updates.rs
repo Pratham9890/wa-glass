@@ -68,7 +68,7 @@ fn read(path: &Path) -> Result<Picked, String> {
     }
     let s = glass_kit::film::still(path, 1100).map_err(|_| "Only photos and videos can be posted".to_string())?;
     if s.seconds > LONGEST + 1.0 {
-        return Err(format!("A video for your status can be {LONGEST} seconds long, this one is longer"));
+        return Err(format!("Status videos can be up to {LONGEST} seconds long. This one is longer."));
     }
     let path = if end == "mp4" || end == "m4v" {
         path.to_path_buf()
@@ -402,7 +402,7 @@ impl Pools {
         let mut focus = std::mem::take(&mut self.sheets.focus);
         let hint = if self.sheets.post.is_some() { "Add a caption" } else { "Type a status" };
         form::field(ui, "status text", &mut self.sheets.text, hint, 3, &mut focus);
-        form::words(ui, "Your contacts see it for 24 hours. You choose who on your phone.");
+        form::words(ui, "Your contacts can see it for 24 hours. Choose who sees it on your phone.");
         let ready = self.sheets.post.is_some() || !self.sheets.text.trim().is_empty();
         let over = self.sheets.text.trim().chars().count().saturating_sub(LETTERS);
         if over > 0 {

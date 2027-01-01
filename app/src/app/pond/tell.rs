@@ -242,10 +242,10 @@ impl Pools {
             pond.say = if on { "Notifications show only who wrote" } else { "Notifications show the message" }.into();
         }
         let on = self.teller.stay;
-        if chip(b, "Keep running when closed", on) {
+        if chip(b, "Stay in tray when closed", on) {
             self.teller.stay = !on;
             shell.settings.set("tell stay", !on);
-            pond.say = if on { "Closing the window quits the app" } else { "Closing the window keeps the app in the tray" }.into();
+            pond.say = if on { "Closing the window quits the app" } else { "Closing the window keeps the app running in the tray" }.into();
         }
         let on = *pond.tell.starts.get_or_insert_with(|| !shell.testing && tray::autostart(None));
         if chip(b, "Start with Windows", on) {

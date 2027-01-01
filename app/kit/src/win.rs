@@ -428,8 +428,8 @@ pub fn where_am_i() -> Result<(f64, f64), String> {
     };
     match ask() {
         Ok(Some(p)) => Ok(p),
-        Ok(None) => Err("Windows does not say where this PC is. That is a switch in the privacy settings of Windows.".into()),
-        Err(_) => Err("Windows does not know where this PC is".into()),
+        Ok(None) => Err("Windows is blocking your location. Allow it in Windows Settings, Privacy & security.".into()),
+        Err(_) => Err("Windows couldn't find your location".into()),
     }
 }
 

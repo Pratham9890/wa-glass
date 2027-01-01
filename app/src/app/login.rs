@@ -242,7 +242,7 @@ fn page(ui: &mut Ui, shell: &Shell, state: &Login, leave: bool, p: &mut Parts) -
             }
         }
         Login::Failed(why) => {
-            if telling(ui, room, "That did not work", why, "Try again", "try again") {
+            if telling(ui, room, "That didn't work", why, "Try again", "try again") {
                 act = Some(LoginAct::Again);
             }
         }

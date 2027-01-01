@@ -73,7 +73,7 @@ impl Pools {
                 self.choice_off(k);
             }
         } else if self.choice.ids.len() >= MOST {
-            shell.say(format!("No more than {MOST} at once"));
+            shell.say(format!("You can choose up to {MOST} at once"));
         } else {
             self.choice.ids.push(id.into());
             self.teller.sounds.play(crate::app::sounds::Cue::Select);

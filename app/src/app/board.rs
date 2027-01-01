@@ -183,25 +183,6 @@ fn cover(shape: f32, r: Rect) -> (Rect, f32) {
     (if shape > place { rect(rest, 0.0, part, 1.0) } else { rect(0.0, rest, 1.0, part) }, part)
 }
 
-/// A part of a ring for each post. `part` of the one after `done` is filled.
-fn ring(p: &mut Painter, at: Vec2, radius: f32, width: f32, count: usize, done: usize, part: f32, seen: f32) {
-    if seen < 0.01 || count == 0 {
-        return;
-    }
-    let n = count.min(24);
-    let step = std::f32::consts::TAU / n as f32;
-    let gap = if n > 1 { ((width * 2.0 + 3.0) / radius).min(step * 0.4) } else { 0.0 };
-    for i in 0..n {
-        let from = TOP + step * i as f32 + gap * 0.5;
-        let dull = Color::white(0.34 * seen);
-        p.arc(at, radius, width, from, step - gap, dull, dull);
-        let full = if i < done { 1.0 } else if i == done { part } else { 0.0 };
-        if full > 0.01 {
-            p.arc(at, radius, width, from, (step - gap) * full, MILK.fade(seen), MILK.fade(seen));
-        }
-    }
-}
-
 impl Pools {
     pub fn board_open(&mut self, home: Rect) {
         self.pond_close();
@@ -657,26 +638,23 @@ impl Pools {
             let (radius, width) = (s * 0.5 - (s * 0.014).max(1.6), (s * 0.016).clamp(1.8, 4.0));
             let mut q = ui.painter();
             let seen = (1.0 - smoothstep(0.0, 0.22, u)) * if pic > 0.5 { 1.0 } else { 0.9 };
-            if !open && mine {
-                ring(&mut q, r.center(), radius, width, count, count, 1.0, seen);
-            } else {
-                ring_new(&mut q, r.center(), radius, width, count, done, seen);
-            }
+            ring(&mut q, r.center(), radius, width, count, if !open && mine { 0 } else { done }, seen);
         }
         if key {
             ui.painter().stroke(r.expand(4.0), Corner::Circular(corner + 4.0), 2.5, Color::WHITE);
         }
 
         if u > 0.3 {
-            does = self.pool_words(ui, shell, d, &m, &name, r, corner, smoothstep(0.55, 1.0, u), on).or(does);
+            let part = if self.board.done.contains(&p.who) { 1.0 } else if focus { self.look.so_far() } else { 0.0 };
+            does = self.pool_words(ui, shell, d, &m, &name, (count, done, part), r, corner, smoothstep(0.55, 1.0, u), on).or(does);
         }
 
-        // The face, with a ring around it while its posts are played.
+        // The face.
         let at = r.center() + vec2(d.fx.now(), d.fy.now());
         let fs = d.fs.now();
         if fs > 6.0 {
             let (color, letter, image) = self.look_of(&p.who);
-            let f = Rect::from_center_size(at, Vec2::splat(fs * lerp(lerp(0.80, 0.88, pic), 0.80, u)));
+            let f = Rect::from_center_size(at, Vec2::splat(fs * lerp(lerp(0.80, 0.88, pic), 0.92, u)));
             let l = ui.layout_text(&letter, &TextStyle::new(40.0).weight(Weight::Semibold));
             let mut q = ui.painter();
             q.opacity *= lerp(1.0, 0.7, dim * (1.0 - u));
@@ -687,10 +665,6 @@ impl Pools {
                     q.fill(f, Corner::Capsule, color);
                     q.text_centered(f, &l, INK, fs * 0.40 / 40.0);
                 }
-            }
-            if u > 0.05 {
-                let part = if self.board.done.contains(&p.who) { 1.0 } else if focus { self.look.so_far() } else { 0.0 };
-                ring(&mut q, at, fs * 0.5 - 4.5, 3.2, count, done, part, u);
             }
         }
 
@@ -749,8 +723,8 @@ impl Pools {
             Some((i, shape)) => {
                 let (uv, part) = cover(shape, r);
                 ui.painter().image(r, round, i, uv, Color::WHITE);
-                // One that would lose too much is shown whole, on itself.
-                let whole = if part < 0.55 { smoothstep(0.4, 1.0, u) } else { 0.0 };
+                // One of another shape is shown whole, on itself.
+                let whole = if part < 0.97 { smoothstep(0.4, 1.0, u) } else { 0.0 };
                 if whole > 0.01 {
                     let mut q = ui.painter();
                     q.blur(r, round, 26.0 * whole);
@@ -767,7 +741,7 @@ impl Pools {
                     let says = match m.kind {
                         Kind::Photo | Kind::Video if self.media.lost(&m.id) => "No longer available".to_string(),
                         Kind::Photo | Kind::Video => "Loading".into(),
-                        _ => format!("{}. Look at it on your phone.", m.brief()),
+                        _ => format!("{}. View it on your phone.", m.brief()),
                     };
                     let l = ui.layout_text(&says, &TextStyle::new(14.0).wrap(r.width() - 60.0).align(TextAlign::Center));
                     ui.painter().text_centered(r, &l, Color::white(0.8), 1.0);
@@ -778,7 +752,7 @@ impl Pools {
 
     /// The name and the words on a pool, and its buttons.
     #[allow(clippy::too_many_arguments)]
-    fn pool_words(&mut self, ui: &mut Ui, _shell: &mut Shell, d: &Drop, m: &Message, name: &str, r: Rect, corner: f32, seen: f32, on: bool) -> Option<Does> {
+    fn pool_words(&mut self, ui: &mut Ui, _shell: &mut Shell, d: &Drop, m: &Message, name: &str, (count, n, part): (usize, usize, f32), r: Rect, corner: f32, seen: f32, on: bool) -> Option<Does> {
         let mut does = None;
         let focus = self.board.focus.as_ref() == Some(&d.who);
         let (old_mask, old_clip, old) = (ui.mask, ui.clip, ui.opacity);
@@ -793,11 +767,14 @@ impl Pools {
             let low = Rect { min: vec2(r.min.x, r.max.y - tall - 130.0), max: r.max };
             ui.painter().gradient(low, 0.0, Color::black(0.0), Color::black(0.62), vec2(0.0, 1.0));
         }
+        // How long each post takes, and how much of it is over.
+        let side = (corner * 0.6).max(16.0);
+        super::viewer::parts(&mut ui.painter(), r.min + vec2(side, 8.0), r.width() - side * 2.0, count, n, part);
         let x = r.min.x + HEAD_AT + HEAD * 0.5 + 12.0;
         let a = fit(ui, name, &TextStyle::new(15.5).weight(Weight::Semibold), r.max.x - 84.0 - x);
-        let b = ui.layout_text(&updates::ago(m.time), &TextStyle::new(12.5));
-        ui.painter().text(vec2(x, r.min.y + 15.0), &a, Color::WHITE);
-        ui.painter().text(vec2(x, r.min.y + 36.0), &b, Color::white(0.88));
+        let b = ui.layout_text(&super::viewer::when(m, if focus { self.look.left() } else { None }), &TextStyle::new(12.5));
+        ui.painter().text(vec2(x, r.min.y + 17.0), &a, Color::WHITE);
+        ui.painter().text(vec2(x, r.min.y + 38.0), &b, Color::white(0.88));
         if let Some(l) = &words {
             ui.clip = old_clip.intersect(Rect { min: vec2(r.min.x, r.max.y - 34.0 - tall), max: vec2(r.max.x, r.max.y - 30.0) });
             ui.painter().text(vec2(r.min.x + 18.0, r.max.y - 34.0 - tall), l, Color::WHITE);
@@ -879,8 +856,9 @@ impl Pools {
     }
 }
 
-/// The same, with the ones that were seen dull and the new ones bright.
-fn ring_new(p: &mut Painter, at: Vec2, radius: f32, width: f32, count: usize, new: usize, seen: f32) {
+/// A part of a ring for each post: the ones that were seen dull, and the new
+/// ones, from `new` on, bright.
+fn ring(p: &mut Painter, at: Vec2, radius: f32, width: f32, count: usize, new: usize, seen: f32) {
     let n = count.min(24);
     if seen < 0.01 || n == 0 || radius < 4.0 {
         return;

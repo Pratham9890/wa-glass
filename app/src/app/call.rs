@@ -227,7 +227,7 @@ impl Pools {
         let group = who.ends_with("@g.us") || self.chat_of(who).is_some_and(|k| self.chats[k].group());
         let count = self.chat_of(who).map_or(0, |k| (self.chats[k].row.members as usize).max(self.chats[k].members.len()));
         if group && count > MOST + 1 {
-            shell.say(format!("At most {} people can be called at once. Choose them here.", MOST));
+            shell.say(format!("You can call up to {} people at once. Choose them here.", MOST));
             self.page_open(Page::Dial, super::accounts::button(shell.sheet_at));
             return;
         }
@@ -1167,7 +1167,7 @@ impl Pools {
             return;
         }
         if count > MOST {
-            form::words(ui, &format!("At most {MOST} people can be called at once."));
+            form::words(ui, &format!("You can call up to {MOST} people at once."));
         }
         self.choose_people(ui, &[]);
         form::head(ui, "Call link");

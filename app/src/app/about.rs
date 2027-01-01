@@ -516,7 +516,7 @@ impl Pools {
         }
         self.ask(Ask::Block { who: who.into(), on });
         let name = self.title_of(who);
-        shell.say(if on { format!("{name} is blocked") } else { format!("{name} is not blocked any more") });
+        shell.say(if on { format!("{name} is blocked") } else { format!("{name} is unblocked") });
     }
 
     pub(super) fn code_page(&mut self, ui: &mut Ui, who: &PersonId) {

@@ -32,7 +32,10 @@ impl Pools {
             } else {
                 b.shrink2(vec2(b.width() * 0.125, b.height() * 0.0825))
             };
-            let shape = self.aspect(&self.chats[away.0].messages[away.1]);
+            // What a message says about its video may be wrong, such as for one
+            // that was filmed upright. The video itself knows.
+            let m = &self.chats[away.0].messages[away.1];
+            let shape = self.film_image(&m.id).map_or_else(|| self.aspect(m), |f| f.1.clamp(0.2, 5.0));
             let side = shell.side();
             let r = if side && self.big { ctx.screen.shrink(20.0) } else { r };
             let w = r.width().min(r.height() * shape);

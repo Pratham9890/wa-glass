@@ -16,7 +16,7 @@ const KEYS: [(&str, &str); 12] = [
     ("Ctrl ,", "Settings"),
     ("Ctrl Tab", "Next open chat"),
     ("Ctrl W", "Close the chat"),
-    ("Ctrl D", "Move to the side of the screen"),
+    ("Ctrl D", "Sidebar, and back to the window"),
     ("Ctrl V", "Paste text, pictures or files"),
     ("Enter", "Send, or a new line"),
     ("Up", "Edit your last message"),
@@ -256,11 +256,11 @@ impl Pools {
             if hit && n == 0 {
                 self.line.details = !on;
                 shell.settings.set("call details", !on);
-                pond.say = if on { "Hidden".into() } else { "Video calls show size, speed and loss".into() };
+                pond.say = if on { "Hidden".into() } else { "Video calls show resolution, speed and lost packets".into() };
             } else if hit {
                 self.line.hd = !on;
                 shell.settings.set("call hd", !on);
-                pond.say = if on { "Usual size, from the next time your camera goes on".into() } else { "Up to 1280 × 720 with one person if the connection allows it, from the next time your camera goes on".into() };
+                pond.say = if on { "Standard quality, starting the next time you turn your camera on".into() } else { "Up to 1280 × 720 in calls with one person, if the connection allows it. Starts the next time you turn your camera on.".into() };
             }
         }
         false
