@@ -87,6 +87,8 @@ impl Maker {
             name: name.into(),
             short: name.into(),
             faces: who.iter().map(|w| face(w, &self.scenes)).collect(),
+            known: who.len(),
+            photo: (name == "Sunday climbers").then(|| self.scenes[3]),
             have: Have::Newest,
             older: Older::None,
             here: about == "here",

@@ -1265,7 +1265,10 @@ impl Inner {
         }
         self.hushed();
         for c in chats.iter().filter(|c| !is_channel(&c.id)).take(FACES) {
-            let who = if c.group { self.store.recent_senders(&c.id, 3).unwrap_or_default() } else { vec![c.id.clone()] };
+            let mut who = vec![c.id.clone()];
+            if c.group {
+                who.extend(self.store.recent_senders(&c.id, 3).unwrap_or_default());
+            }
             for id in who {
                 if self.face(client, &id, false).await {
                     // Not all at once, nobody is in a hurry.

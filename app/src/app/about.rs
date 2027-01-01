@@ -385,8 +385,9 @@ impl Pools {
                 let k = self.chat_or_new(&format!("{name}@g.us"));
                 (self.chats[k].row.name, self.chats[k].row.members) = (name, who.len() as u32 + 1);
                 self.chats[k].members = who;
+                let me = self.me();
                 let (people, images) = (&self.people, &self.images);
-                self.chats[k].refresh(people, images);
+                self.chats[k].refresh(people, images, &me);
                 self.chats[k].have = talk::Have::Newest;
                 self.open(ui.ctx, shell, k);
             } else {
