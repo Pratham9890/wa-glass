@@ -748,6 +748,49 @@ fn sixth(s: &mut Shots<Pools>) -> Result<(), String> {
     Ok(())
 }
 
+fn sound_settings(s: &mut Shots<Pools>) -> Result<(), String> {
+    let middle = |s: &mut Shots<Pools>, name: &str| s.find(name).map(|r| r.center()).ok_or(format!("no {name}"));
+    s.press_on("App sounds")?;
+    s.rest();
+    let volume = middle(s, "Snap volume")?;
+    s.hold(volume + vec2(50.0, 0.0), volume);
+    s.let_go();
+    s.rest();
+    expect(s.shell().settings.read::<u8>("volume Snap") == Some(50), "snap volume is saved")?;
+    s.press_on("Unsnap")?;
+    s.rest();
+    expect(s.shell().settings.read::<bool>("effect Unsnap") == Some(false), "unsnap is off")?;
+    s.save("app sounds")?;
+    s.press_on("Next")?;
+    s.rest();
+    s.press_on("Preview Tap")?;
+    s.press_on("Tap")?;
+    s.rest();
+    expect(s.shell().settings.read::<bool>("effect Tap") == Some(false), "toggle a polished cue")?;
+    s.press_on("Tap")?;
+    s.press_on("Previous")?;
+    s.rest();
+    s.press_on("Previous")?;
+    s.rest();
+    s.press_on("Preview Connection lost")?;
+    s.press_on("Next")?;
+    s.rest();
+    s.press_on("Auto")?;
+    s.rest();
+    expect(s.shell().settings.read::<bool>("auto gaming") == Some(false), "auto mode disabled independently")?;
+    s.press_on("Auto")?;
+    s.press_on("Gaming mode")?;
+    s.press_on("Sound")?;
+    s.rest();
+    expect(!s.app().teller.rules.sound && s.app().teller.sounds.gaming(), "muted in gaming mode")?;
+    s.press_on("Preview Snap")?;
+    s.press_on("Sound")?;
+    s.press_on("Gaming mode")?;
+    s.press_on("Done")?;
+    s.rest();
+    Ok(())
+}
+
 /// The settings: every pool, and what is moved in it.
 fn thirteenth(s: &mut Shots<Pools>) -> Result<(), String> {
     use crate::app::pond::Place;
@@ -790,30 +833,7 @@ fn thirteenth(s: &mut Shots<Pools>) -> Result<(), String> {
     s.film_with("everything falls into the water", 16, 2)?;
     s.rest();
     s.save("what reaches you")?;
-    s.press_on("App sounds")?;
-    s.rest();
-    let volume = middle(s, "Snap volume")?;
-    s.hold(volume + vec2(50.0, 0.0), volume);
-    s.let_go();
-    s.rest();
-    expect(s.shell().settings.read::<u8>("volume Snap") == Some(50), "snap volume is saved")?;
-    s.press_on("Unsnap")?;
-    s.rest();
-    expect(s.shell().settings.read::<bool>("effect Unsnap") == Some(false), "unsnap is off")?;
-    s.save("app sounds")?;
-    s.press_on("Auto")?;
-    s.rest();
-    expect(s.shell().settings.read::<bool>("auto gaming") == Some(false), "auto mode disabled independently")?;
-    s.press_on("Auto")?;
-    s.press_on("Gaming mode")?;
-    s.press_on("Sound")?;
-    s.rest();
-    expect(!s.app().teller.rules.sound && s.app().teller.sounds.gaming(), "muted in gaming mode")?;
-    s.press_on("Preview Snap")?;
-    s.press_on("Sound")?;
-    s.press_on("Gaming mode")?;
-    s.press_on("Done")?;
-    s.rest();
+    sound_settings(s)?;
     let from = middle(s, "Reactions")?;
     s.hold(from, from + vec2(0.0, 90.0) * k);
     s.let_go();
@@ -927,6 +947,18 @@ fn thirteenth(s: &mut Shots<Pools>) -> Result<(), String> {
     s.press_on("Audio devices and camera")?;
     s.rest();
     s.save("devices")?;
+    // Both are off until somebody wants them, and stay chosen.
+    let row = ["When I click it", "HD video", "Video details"].map(|n| s.find(n));
+    let [Some(notch), Some(hd), Some(details)] = row else { return Err("missing video choices".into()) };
+    expect(notch.max.x + 7.0 <= hd.min.x && hd.max.x + 7.0 <= details.min.x, "the choices stand side by side")?;
+    expect(!s.app().line.hd && !s.app().line.details, "off at first")?;
+    s.press_on("HD video")?;
+    s.press_on("Video details")?;
+    expect(s.app().line.hd && s.app().line.details, "both are on")?;
+    expect(s.shell().settings.read::<bool>("call hd") == Some(true) && s.shell().settings.read::<bool>("call details") == Some(true), "both are kept")?;
+    s.save("devices with HD video")?;
+    s.press_on("HD video")?;
+    s.press_on("Video details")?;
     let mic = s.find("Desk microphone").ok_or("missing mic")?;
     let headset = s.find("Headset").ok_or("missing headset")?;
     expect(headset.min.y - mic.max.y >= 4.0, "device hit areas do not overlap")?;
@@ -1198,6 +1230,23 @@ fn ninth(s: &mut Shots<Pools>) -> Result<(), String> {
     s.film_with("Maya shows a picture, too", 8, 2)?;
     s.wait(0.6);
     s.save("both are seen")?;
+    // What was measured is only shown to those who want it.
+    let flow = |lost| Some(crate::quality::Flow { size: (960, 544), pictures: 20.0, bits: 1.1e6, lost });
+    s.with(|a, ctx, shell| a.call_test(ctx, shell, CallNews::Numbers(crate::quality::Numbers { sending: flow(Some(0.02)), receiving: flow(None) })));
+    s.wait(0.3);
+    expect(s.find("Sending 960×544").is_none(), "the numbers are hidden")?;
+    s.app().line.details = true;
+    s.wait(0.3);
+    let sent = s.find("Sending 960×544 · 20 fps · 1.1 Mbps · 2% lost").ok_or("what is sent")?;
+    let got = s.find("Receiving 960×544 · 20 fps · 1.1 Mbps · loss unknown").ok_or("what comes")?;
+    let small = s.find("Make the call small").ok_or("missing call controls")?;
+    expect(!sent.intersect(got).is_positive() && !sent.intersect(small).is_positive(), "the numbers have room")?;
+    s.save("both are seen with the numbers")?;
+    s.with(|a, ctx, shell| a.call_test(ctx, shell, CallNews::Numbers(Default::default())));
+    s.wait(0.3);
+    expect(s.find("Sending no video").is_some() && s.find("Receiving no video").is_some(), "without a picture there are no numbers")?;
+    s.app().line.details = false;
+    s.wait(0.3);
     let settings = s.find("Settings").ok_or("missing window controls")?;
     let shrink = s.find("Make the call small").ok_or("missing call controls")?;
     expect(!settings.intersect(shrink).is_positive(), "video controls clear Settings")?;
@@ -1255,6 +1304,11 @@ fn ninth(s: &mut Shots<Pools>) -> Result<(), String> {
     s.wait(0.8);
     s.save("a call as large as the window")?;
     s.press_on("Normal size")?;
+    s.app().line.details = true;
+    s.wait(1.0);
+    expect(s.find("Measuring the video").is_some(), "nothing was measured yet")?;
+    s.save("a call of a group with the numbers")?;
+    s.app().line.details = false;
     s.wait(1.2);
     s.press_on("People in this call")?;
     s.wait(0.8);
@@ -2246,6 +2300,11 @@ pub fn script(s: &mut Shots<Pools>) -> Result<(), String> {
         Ok("tenth") => return tenth(s),
         Ok("eleventh") => return eleventh(s),
         Ok("twelfth") => return twelfth(s),
+        Ok("sounds") => {
+            s.with(|a, _, _| a.pond_open(Some(crate::app::pond::Place::Tell)));
+            s.rest();
+            return sound_settings(s);
+        }
         Ok("thirteenth") => return thirteenth(s),
         Ok("fourteenth") => return fourteenth(s),
         Ok("calls") => return calls(s),

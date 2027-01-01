@@ -45,6 +45,15 @@ pub struct Picture {
     pub rgba: Vec<u8>,
 }
 
+/// How far a form of a camera is from what is wanted, the smallest is taken.
+fn off(w: u32, h: u32, fast: f32, wide: u32) -> (u32, u32) {
+    // Slow ones look bad, too large ones only cost time.
+    let far = w.abs_diff(wide) + if fast < 20.0 { 4000 } else { 0 } + if w < wide { 300 } else { 0 } + (fast - 30.0).abs().min(60.0) as u32;
+    // Of those for HD that are equally good the one with the wide shape,
+    // others are cut down to fewer pixels.
+    (far, if wide >= 1280 { (w * 9).abs_diff(h * 16) } else { 0 })
+}
+
 pub(crate) struct Reader {
     reader: IMFSourceReader,
     /// How the pictures come out, and how they have to be turned.
@@ -109,15 +118,13 @@ impl Reader {
             a.SetUINT32(&MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, 1)?;
             a.SetUINT32(&MF_LOW_LATENCY, 1)?;
             let reader = MFCreateSourceReaderFromMediaSource(from, &a)?;
-            let mut best: Option<(u32, IMFMediaType)> = None;
+            let mut best: Option<((u32, u32), IMFMediaType)> = None;
             let mut n = 0;
             while let Ok(t) = reader.GetNativeMediaType(VIDEO, n) {
                 n += 1;
                 let (Ok(size), rate) = (t.GetUINT64(&MF_MT_FRAME_SIZE), t.GetUINT64(&MF_MT_FRAME_RATE).unwrap_or(0)) else { continue };
-                let w = (size >> 32) as u32;
                 let fast = (rate >> 32) as f32 / (rate as u32).max(1) as f32;
-                // Slow ones look bad, too large ones only cost time.
-                let off = w.abs_diff(wide) + if fast < 20.0 { 4000 } else { 0 } + if w < wide { 300 } else { 0 } + (fast - 30.0).abs().min(60.0) as u32;
+                let off = off((size >> 32) as u32, size as u32, fast, wide);
                 if best.as_ref().is_none_or(|b| off < b.0) {
                     best = Some((off, t));
                 }
@@ -698,6 +705,18 @@ mod tests {
     }
 
     #[test]
+    fn a_camera_takes_the_form_that_fits() {
+        let best = |wide: u32, all: &[(u32, u32, f32)]| *all.iter().min_by_key(|f| off(f.0, f.1, f.2, wide)).unwrap();
+        let all = [(640, 480, 30.0), (1280, 960, 30.0), (1280, 720, 10.0), (1280, 720, 30.0), (960, 540, 30.0), (1920, 1080, 30.0)];
+        assert_eq!(best(960, &all), (960, 540, 30.0));
+        assert_eq!(best(1280, &all), (1280, 720, 30.0));
+        // One that is too slow for HD gives something smaller instead.
+        assert_eq!(best(1280, &[(1280, 720, 10.0), (640, 480, 30.0)]), (640, 480, 30.0));
+        // For everything else the first of equal ones is taken, as ever.
+        assert_eq!(best(640, &[(640, 480, 30.0), (640, 360, 30.0)]), (640, 480, 30.0));
+    }
+
+    #[test]
     fn a_film_is_written_and_seen_again() {
         let file = made("a", true);
         let s = still(&file, 200).unwrap();
@@ -739,8 +758,21 @@ mod tests {
         assert_eq!(f.size(), Some((320, 180)));
         // From the middle on.
         f.seek(1.0);
-        std::thread::sleep(Duration::from_millis(900));
-        assert!(f.at() >= 1.0 && f.picture().is_some());
+        // Seeking is asynchronous. A decoder can return an earlier keyframe
+        // before it reaches the requested position, especially on a busy runner.
+        let start = Instant::now();
+        loop {
+            if let Some(problem) = f.problem() {
+                panic!("seek failed: {problem}");
+            }
+            let ready = f.reel.0.lock().unwrap().pictures.front().is_some_and(|(t, _)| *t >= 0.98);
+            if f.picture().is_some() && ready && f.at() >= 1.0 {
+                break;
+            }
+            assert!(start.elapsed() < Duration::from_secs(20),
+                "no frame after seek: at={}, ready={ready}, over={}", f.at(), f.over());
+            std::thread::sleep(Duration::from_millis(5));
+        }
         drop(f);
         std::thread::sleep(Duration::from_millis(400));
         std::fs::remove_file(file).unwrap();

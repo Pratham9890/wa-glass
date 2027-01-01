@@ -3,9 +3,17 @@ Run it after a package was added or updated: python licenses.py"""
 import collections, os, pathlib, re, subprocess
 here = pathlib.Path(__file__).resolve().parent
 tools = pathlib.Path(os.environ.get("WA_GLASS_TOOLS") or pathlib.Path.home() / "forgepost-build-tools")
-tree = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(here / "cargo.ps1"), "tree", "--offline", "-p", "wa-glass", "-e", "normal", "--prefix", "none", "-f", "{p}|{l}|{r}"], capture_output=True, text=True, encoding="utf8", check=True).stdout
+# Local builds and the Windows runner use different target-specific crates.
+tree = []
+for target in ("x86_64-pc-windows-gnu", "x86_64-pc-windows-msvc"):
+    result = subprocess.run([
+        "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(here / "cargo.ps1"),
+        "tree", "--locked", "--target", target, "-p", "wa-glass", "-e", "normal",
+        "--prefix", "none", "-f", "{p}|{l}|{r}",
+    ], capture_output=True, text=True, encoding="utf8", check=True)
+    tree.extend(result.stdout.splitlines())
 packages = {}
-for line in tree.splitlines():
+for line in tree:
     if line.count("|") != 2: continue
     what, terms, home = line.replace(" (*)", "").split("|")
     name, version = what.split()[:2]

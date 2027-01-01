@@ -351,11 +351,13 @@ impl Pools {
         let taken = Arc::new(Mutex::new(Taken { writer: Some(writer), on: true, ..Default::default() }));
         let mic = (!self.made_up).then(|| listen(&self.voice.mic, &taken));
         self.voice.rec = Some(Record { who: k, mic, taken, since: self.made_up.then_some(ctx.time) });
+        self.teller.sounds.play(crate::app::sounds::Cue::RecordingStarted);
         ctx.request_repaint();
     }
 
     fn record_send(&mut self, ctx: &mut Context) {
         let Some(r) = self.voice.rec.take() else { return };
+        self.teller.sounds.play(crate::app::sounds::Cue::RecordingStopped);
         let (k, made_up) = (r.who, self.made_up);
         let mut t = std::mem::take(&mut *r.taken.lock().unwrap());
         let long = t.long();
@@ -457,6 +459,8 @@ impl Pools {
             }
             let mut t = rec.taken.lock().unwrap();
             t.on = !t.on;
+            use super::sounds::Cue;
+            self.teller.sounds.play(if t.on { Cue::RecordingStarted } else { Cue::RecordingStopped });
             if let Some(s) = &mut rec.since {
                 *s = ui.ctx.time - t.count as f64 / ogg::MIC_RATE as f64;
             }
@@ -479,6 +483,7 @@ impl Pools {
 
     fn record_away(&mut self, shell: &mut Shell, long: f32) {
         let Some(r) = self.voice.rec.take() else { return };
+        self.teller.sounds.play(crate::app::sounds::Cue::RecordingStopped);
         r.taken.lock().unwrap().on = false;
         self.write = Some(r.who);
         if long > 2.0 {

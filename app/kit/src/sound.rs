@@ -106,7 +106,16 @@ pub struct Speaker {
 impl Speaker {
     /// `fill` puts samples into a piece of memory, channel after channel, and
     /// returns `false` when that was all. `failed` hears what went wrong.
-    pub fn start(id: &str, call: bool, rate: u32, channels: u16, mut fill: impl FnMut(&mut [i16]) -> bool + Send + 'static, failed: impl FnOnce(String) + Send + 'static) -> Self {
+    pub fn start(id: &str, call: bool, rate: u32, channels: u16, fill: impl FnMut(&mut [i16]) -> bool + Send + 'static, failed: impl FnOnce(String) + Send + 'static) -> Self {
+        Self::stream(id, call, rate, channels, None, fill, failed)
+    }
+
+    /// Keep only a short queue ahead of the current position for interactive effects.
+    pub fn effects(fill: impl FnMut(&mut [i16]) -> bool + Send + 'static, failed: impl FnOnce(String) + Send + 'static) -> Self {
+        Self::stream("", false, 48_000, 2, Some(720), fill, failed)
+    }
+
+    fn stream(id: &str, call: bool, rate: u32, channels: u16, ahead: Option<u32>, mut fill: impl FnMut(&mut [i16]) -> bool + Send + 'static, failed: impl FnOnce(String) + Send + 'static) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let (over, id) = (stop.clone(), id.to_string());
         let mut run = move || -> windows::core::Result<()> {
@@ -127,7 +136,7 @@ impl Speaker {
                         started = false;
                         continue;
                     };
-                    let room = size - left;
+                    let room = ahead.unwrap_or(size).min(size).saturating_sub(left);
                     if more && room > 0 {
                         let to = out.GetBuffer(room)?;
                         let part = std::slice::from_raw_parts_mut(to as *mut i16, room as usize * channels as usize);

@@ -38,6 +38,7 @@ const BUTTONS: f32 = 220.0;
 pub trait GlassApp: Sized + 'static {
     /// Shown in the taskbar, and the name of the folder with its data.
     const NAME: &'static str;
+    const VERSION: &'static str = "unknown";
     /// Size of the window at the first start, and the smallest one.
     const SIZE: (f32, f32) = (1240.0, 820.0);
     const LEAST: (f32, f32) = (900.0, 600.0);
@@ -964,6 +965,25 @@ impl<A: GlassApp> App for Host<A> {
     }
 }
 
+/// The last part of `file`, so that no folder of the user ends up in the note
+/// left after a panic. Both slash styles count.
+fn base_name(file: &str) -> &str {
+    file.rsplit(['/', '\\']).next().unwrap_or(file)
+}
+
+/// The short note written to `crash.txt` when the app panics: when it stopped
+/// and where in the source, but never the payload, so no message of the user
+/// and no name of the user is on disk.
+fn crash_note(version: &str, at: u64, place: Option<(&str, u32, u32)>) -> String {
+    match place {
+        Some((file, line, column)) => {
+            let file = base_name(file);
+            format!("panic version={version} time={at} file={file} line={line} column={column}\n")
+        }
+        None => format!("panic version={version} time={at} file=unknown line=unknown column=unknown\n"),
+    }
+}
+
 /// Starts the app. `icon` is a PNG file, `script` makes the pictures for
 /// testing.
 ///
@@ -986,7 +1006,11 @@ pub fn start<A: GlassApp>(icon: &[u8], script: fn(&mut Shots<A>) -> Result<(), S
     let crash = folder.join("crash.txt");
     let usual = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |p| {
-        let _ = std::fs::write(&crash, format!("{p}\n"));
+        let at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let place = p.location().map(|l| (l.file(), l.line(), l.column()));
+        let _ = std::fs::write(&crash, crash_note(A::VERSION, at, place));
         usual(p);
     }));
     let check = value("--check");
@@ -1035,5 +1059,19 @@ mod tests {
         assert_eq!(edge(b, vec2(1013.0, 613.0)), Some((1, 1)));
         assert_eq!(read_place("1 2 3 4 1").unwrap().size, (3.0, 4.0));
         assert!(read_place("nothing").is_none());
+    }
+
+    #[test]
+    fn the_crash_note_keeps_the_place_and_drops_the_payload() {
+        let note = crash_note("1.2.3", 1_700_000_000, Some(("src\\win\\mod.rs", 42, 7)));
+        assert_eq!(note, "panic version=1.2.3 time=1700000000 file=mod.rs line=42 column=7\n");
+        let note = crash_note("1.2.3", 1_700_000_000, Some(("/home/me/app/src/shell.rs", 7, 1)));
+        assert_eq!(note, "panic version=1.2.3 time=1700000000 file=shell.rs line=7 column=1\n");
+        // A name with no folder stays as it is.
+        let note = crash_note("1.2.3", 0, Some(("shell.rs", 1, 2)));
+        assert_eq!(note, "panic version=1.2.3 time=0 file=shell.rs line=1 column=2\n");
+        // A panic with no place still says when it happened.
+        let note = crash_note("1.2.3", 1_700_000_000, None);
+        assert_eq!(note, "panic version=1.2.3 time=1700000000 file=unknown line=unknown column=unknown\n");
     }
 }

@@ -346,12 +346,12 @@ impl Coder {
         }
     }
 
-    pub fn bits(&self, bits: u32) {
-        if let Some(a) = &self.api {
-            unsafe {
-                let _ = a.SetValue(&CODECAPI_AVEncCommonMeanBitRate, &VARIANT::from(bits));
-            }
-        }
+    /// So many bits a second from the next picture on. Not every coder can
+    /// change that while it runs, then only a new one helps.
+    pub fn bits(&self, bits: u32) -> Result<(), String> {
+        let no = || "Windows can't change how much this takes".to_string();
+        let a = self.api.as_ref().ok_or_else(no)?;
+        unsafe { a.SetValue(&CODECAPI_AVEncCommonMeanBitRate, &VARIANT::from(bits)) }.map_err(|_| no())
     }
 
     /// The code of one picture, with start codes. Empty if it was left out.
@@ -541,6 +541,39 @@ mod tests {
         // Nothing waits in the pipe.
         assert!(seen >= 39, "{seen}");
         assert!(c.code(&scene(100, 100, 0), 3.0, 0.05).is_err());
+    }
+
+    /// Fewer bits while it runs make smaller pieces, without a new whole picture.
+    #[test]
+    fn bits_change_while_it_runs() {
+        let (w, h) = (320, 180);
+        // Noise that never rests, so it takes all it is given.
+        let noise = |n: u32| {
+            let mut v = n.wrapping_mul(2_654_435_761) | 1;
+            let rgba = (0..w * h)
+                .flat_map(|_| {
+                    v ^= v << 13;
+                    v ^= v >> 17;
+                    v ^= v << 5;
+                    [v as u8, (v >> 8) as u8, (v >> 16) as u8, 255]
+                })
+                .collect();
+            Picture { width: w, height: h, rgba }
+        };
+        let mut c = Coder::new(w, h, 20, 1_200_000).unwrap();
+        let mut sum = [0usize; 2];
+        for n in 0..120 {
+            if n == 60 {
+                c.bits(200_000).unwrap();
+            }
+            let code = c.code(&noise(n), n as f64 / 20.0, 0.05).unwrap();
+            assert!(n != 60 || parts(&code).iter().all(|p| p.0 != 5));
+            // The second after each change is not counted.
+            if n % 60 >= 25 && n != 80 {
+                sum[n as usize / 60] += code.len();
+            }
+        }
+        assert!(sum[1] * 2 < sum[0], "{sum:?}");
     }
 
     #[test]

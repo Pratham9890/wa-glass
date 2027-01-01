@@ -9,6 +9,8 @@ use async_channel::{Receiver, Sender};
 
 use serde::{Deserialize, Serialize};
 
+use crate::quality::{Aim, Numbers};
+
 /// Names a person or a group, such as `4915…@s.whatsapp.net`, `…@lid` or
 /// `…@g.us`. Never shown to anybody.
 pub type PersonId = String;
@@ -245,8 +247,11 @@ pub struct Wires {
     pub eyes: Sender<Sight>,
     /// The next picture of yours has to be a whole one.
     pub whole: Arc<AtomicBool>,
-    /// A picture of theirs was lost, so a whole one is needed.
-    pub lost: Arc<AtomicBool>,
+    /// A picture of theirs was lost, so a whole one is needed. Room for one
+    /// word, so it is said at once and never piles up.
+    pub lost: (Sender<()>, Receiver<()>),
+    /// How your pictures are coded, and what was measured.
+    pub aim: Arc<Aim>,
 }
 
 impl std::fmt::Debug for Wires {
@@ -267,6 +272,8 @@ pub struct Sight {
     pub turn: u8,
     /// In seconds.
     pub at: f64,
+    /// Some of theirs before this one got lost here.
+    pub gap: bool,
 }
 
 /// Whom to call.
@@ -329,6 +336,8 @@ pub enum CallNews {
     /// These wait outside. Whether you may let them in, and whether everybody
     /// has to wait.
     Door { who: Vec<PersonId>, lead: bool, shut: bool },
+    /// How good the pictures are just now.
+    Numbers(Numbers),
     Over(How),
 }
 

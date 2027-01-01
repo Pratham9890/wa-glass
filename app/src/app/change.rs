@@ -120,6 +120,7 @@ impl Pools {
         let mut places: Vec<usize> = ids.iter().filter_map(|id| self.chats[k].find(id)).collect();
         places.sort_unstable();
         let Some(last) = places.last().copied() else { return };
+        self.teller.sounds.play(crate::app::sounds::Cue::Delete);
         let chat = self.chats[k].row.id.clone();
         let all: Vec<(Message, usize)> = places.into_iter().rev().map(|i| (self.delete_at(k, i, everyone), i)).collect();
         // Everything above the lowest one moves.
@@ -191,6 +192,7 @@ impl Pools {
             self.cleared(k, upto, what == Wipe::Delete, what == Wipe::Delete);
         }
         self.wiped = Some(Wiped { chat, what, upto, lines, until: ctx.time + UNDO_FOR });
+        self.teller.sounds.play(crate::app::sounds::Cue::Delete);
         shell.say_undo(match what {
             Wipe::Clear => format!("{name} cleared. Starred messages were kept."),
             Wipe::Delete => format!("{name} deleted"),
@@ -265,6 +267,7 @@ impl Pools {
     /// In every frame: brings a deleted message back, or lets it go.
     pub(super) fn undo(&mut self, ctx: &mut Context, shell: &mut Shell) {
         let mut undone = shell.undone();
+        if undone { self.teller.sounds.play(crate::app::sounds::Cue::Undo); }
         if undone
             && let Some(r) = self.voice.thrown.take()
             && r.who < self.chats.len()

@@ -187,6 +187,7 @@ impl Pools {
         let r = &mut self.round;
         r.turn += 1;
         r.state = State::Takes(ctx.time);
+        self.teller.sounds.play(super::sounds::Cue::RecordingStarted);
         if self.made_up {
             return;
         }
@@ -218,6 +219,7 @@ impl Pools {
         let r = &mut self.round;
         r.mic = None;
         r.taken.lock().unwrap().out = None;
+        self.teller.sounds.play(super::sounds::Cue::RecordingStopped);
         r.state = if self.made_up { State::Shown(Made { file: PathBuf::new(), size: 0, long, small: Vec::new() }) } else { State::Waits };
         if long < LEAST {
             r.turn += 1;

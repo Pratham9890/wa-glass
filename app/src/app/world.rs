@@ -367,6 +367,12 @@ impl Pools {
             use super::sounds::Cue;
             match &what {
                 Ask::Send { .. } | Ask::SendFile { .. } | Ask::Forward { .. } => self.teller.sounds.play(Cue::Send),
+                Ask::Pin { on, .. } | Ask::PinMessage { on, .. } => self.teller.sounds.play(if *on { Cue::Pin } else { Cue::Unpin }),
+                Ask::Archive { on, .. } => self.teller.sounds.play(if *on { Cue::Archive } else { Cue::Undo }),
+                Ask::Star { on, .. } => self.teller.sounds.play(if *on { Cue::Saved } else { Cue::Deselect }),
+                Ask::Mute { until, .. } => self.teller.sounds.play(if *until == 0 { Cue::SwitchOff } else { Cue::SwitchOn }),
+                Ask::Post { .. } => self.teller.sounds.play(Cue::StatusPosted),
+                Ask::Edit { .. } => self.teller.sounds.play(Cue::Saved),
                 Ask::React { emoji, .. } if !emoji.is_empty() => self.teller.sounds.play(Cue::Reaction),
                 _ => {}
             }
@@ -742,6 +748,14 @@ impl Pools {
         match news {
             News::Login(l) => {
                 let online = l == Login::Online;
+                if here {
+                    use super::sounds::Cue;
+                    match (&self.office.all[n].info.login, &l) {
+                        (Login::Online, Login::Offline) => self.teller.sounds.play(Cue::ConnectionLost),
+                        (Login::Offline, Login::Online) => self.teller.sounds.play(Cue::Reconnected),
+                        _ => {}
+                    }
+                }
                 self.office.all[n].info.login = l;
                 if online && let Some(link) = &self.office.all[n].link {
                     link.ask(Ask::Here(self.office.front));

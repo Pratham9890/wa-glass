@@ -2,6 +2,29 @@
 
 Agreed on 27 December 2026. Each stage still needs its own approval before it starts.
 
+## Release to-do list
+
+### First — README and portable Windows build
+
+- [ ] Write a root README explaining what WA Glass does, its unofficial status, supported Windows versions and known limitations.
+- [ ] Show the main window, sidebar and floating chats in screenshots and a short demo video. Use sample accounts and check every frame for private information.
+- [ ] Document how to download, extract and run `wa-glass.exe`, link a phone, update the app and uninstall it. Explain where account data lives and how to remove it separately.
+- [ ] Document both build paths. Show how to download a GitHub Actions artifact without installing Rust and how to build from source locally. Verify the commands against [the setup guide](app/docs/setup.md).
+- [ ] Keep all portable app data in a `Data\` folder beside `wa-glass.exe`, including account sessions, chats, media, settings, caches, temporary files and logs. Resolve the folder from the executable location. If it is unwritable, explain how to move the app to a writable folder without falling back to AppData.
+- [ ] Build the portable x64 executable in GitHub Actions and test it on a clean Windows machine without Rust or developer tools. Verify that moving the entire folder and replacing only the executable preserve data. Check that the app writes no private data outside `Data\` and that the release ZIP contains no user data.
+- [ ] Publish a versioned portable ZIP on GitHub Releases with license notices, a SHA-256 checksum and release notes. Link the stable download from the README.
+
+### Next — quality and reliability
+
+- [ ] Measure CPU, GPU and memory use while idle, minimized, in sidebar mode and during fullscreen gaming.
+- [ ] Test notification grouping, replies and reconnects after sleep. Check for duplicate alerts and missed messages.
+- [ ] Review the new sound effects before integration. Check volume balance, overlapping sounds and gaming mode.
+- [ ] Measure video call resolution, frame rate and bitrate under different network conditions before changing quality settings.
+
+### Much later — optional installer
+
+- [ ] Evaluate MSIX alongside a traditional signed Windows installer after the portable release is stable. Use per-user storage appropriate to the chosen package. Test upgrades, shortcuts and uninstall behavior. Keep the portable download available.
+
 ## Decisions
 
 - Everything with a stage number below is wanted. Everything marked Skip stays out.
@@ -281,7 +304,7 @@ made-up calls, never with a real phone. Still to be tried:
 - Our own database holds chats, messages, contacts, media state and drafts. The library keeps only its session.
 - The connection runs on its own threads and talks to the window through two queues. Nothing in `frame` waits.
 - Unknown message types show "Open on your phone", never vanish silently.
-- Messages and session stay in `%LOCALAPPDATA%\WA Glass`, never in the project and never in tasks for workers.
+- Current builds store messages and sessions in `%LOCALAPPDATA%\WA Glass`. The planned portable build uses `Data\` beside the executable. Keep private data out of the repository, release archives and tasks for workers.
 - WhatsApp's name and logo are not used as ours.
 
 ## Sources
