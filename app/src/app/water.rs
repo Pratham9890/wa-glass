@@ -15,6 +15,53 @@ pub const DARK: Color = Color::rgb(0.05, 0.085, 0.10);
 const THREE: [Vec2; 3] = [vec2(-0.27, -0.23), vec2(0.25, -0.19), vec2(-0.05, 0.25)];
 const THIRD: f32 = 0.26;
 
+/// One of the small drops a group is made of.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum What {
+    Photo,
+    Person(usize),
+    /// How many more are in it.
+    More,
+}
+
+/// The drops of a group that is `s` large: what each one shows, the middle of
+/// it seen from the middle of all, how large its glass is from the middle,
+/// and how wide what lies in it. `one` is how far they have become one drop,
+/// as they do in an open chat.
+///
+/// A picture has the last three people and the number of the others along its
+/// lower edge. Where they would be too small to know anybody, only the number
+/// is left, and then only the picture.
+fn cluster(photo: bool, (people, more): (usize, usize), s: f32, one: f32) -> Vec<(What, Vec2, f32, f32)> {
+    let mut out = Vec::with_capacity(5);
+    let count = if more > 0 { smoothstep(60.0, 70.0, s) * (1.0 - one) } else { 0.0 };
+    if !photo {
+        // In the one drop of an open chat they stay clear of its edge.
+        let inner = s * lerp(1.0, 0.79, one);
+        out.extend(THREE.iter().enumerate().map(|(n, o)| (What::Person(n), *o * inner, lerp(THIRD, 0.5, one) * s, inner * 0.43)));
+        out.push((What::More, vec2(0.33, 0.28) * s, 0.145 * s * count, 0.25 * s * count));
+    } else {
+        let wide = if people > 0 { smoothstep(84.0, 96.0, s) * (1.0 - one) } else { 0.0 };
+        // Without the people the number counts them too, so it is there even if
+        // nobody else is in the group.
+        let count = if more > 0 { count } else if people > 0 { smoothstep(60.0, 70.0, s) * (1.0 - one) * (1.0 - wide) } else { 0.0 };
+        let blend = |alone: f32, number: f32, all: f32| lerp(lerp(alone, number, count), all, wide) * s;
+        let mid = vec2(blend(0.0, -0.05, 0.0), blend(0.0, -0.05, -0.127));
+        out.push((What::Photo, mid, blend(0.5, 0.43, 0.373), blend(0.906, 0.78, 0.667)));
+        let n = people + (more > 0) as usize;
+        let place = |k: usize| {
+            let a = (90.0 + 38.0 * ((n as f32 - 1.0) * 0.5 - k as f32)).to_radians();
+            vec2(0.0, -0.127 * s) + vec2(a.cos(), a.sin()) * (0.467 * s)
+        };
+        // They come out from behind the picture.
+        out.extend((0..people).map(|k| (What::Person(k), mid + (place(k) - mid) * wide, 0.16 * s * wide, 0.25 * s * wide)));
+        let beside = vec2(0.33, 0.32) * s;
+        out.push((What::More, beside + (place(people) - beside) * wide, 0.16 * s * count, 0.25 * s * count));
+    }
+    out.retain(|d| d.2 > 1.0);
+    out
+}
+
 fn circle(at: Vec2, r: f32) -> GlassShape {
     GlassShape::new(Rect::from_center_size(at, Vec2::splat(r * 2.0)), Corner::Circular(r))
 }
@@ -51,9 +98,10 @@ impl Pools {
                 let one = smoothstep(0.1, 0.6, u);
                 if chat.group() && one < 1.0 {
                     // Three small drops become one as the chat opens.
-                    for o in THREE {
-                        let r = lerp(THIRD, 0.5, one) * s;
-                        add(circle(b.head() + o * s * (1.0 - one), r), 0.16 * s);
+                    for (what, o, r, _) in cluster(chat.photo.is_some(), chat.crowd(), s, one) {
+                        // Those with a letter lie apart in it, their glass does not.
+                        let o = if what == What::Photo { o } else { o * (1.0 - one) };
+                        add(circle(b.head() + o, r), if chat.photo.is_some() { 0.06 * s } else { 0.16 * s });
                     }
                 } else {
                     add(circle(b.head(), s * 0.5), 0.0);
@@ -164,10 +212,29 @@ impl Pools {
             }
         };
         if chat.group() {
-            for (f, o) in chat.faces.iter().zip(THREE) {
-                // In the one drop of an open chat they stay clear of its edge.
-                let s = s * lerp(1.0, 0.79, smoothstep(0.1, 0.6, b.opened()));
-                one(ctx, f, at + o * s, s * 0.43);
+            let crowd = chat.crowd();
+            let drops = cluster(chat.photo.is_some(), crowd, s, smoothstep(0.1, 0.6, b.opened()));
+            // Everybody who is not seen on it.
+            let faces = drops.iter().any(|d| matches!(d.0, What::Person(_)));
+            let rest = crowd.1 + if faces { 0 } else { crowd.0 };
+            for (what, o, _, size) in drops.into_iter().rev() {
+                match what {
+                    What::Photo => one(ctx, &Face { letter: String::new(), color: DARK, image: chat.photo }, at + o, size),
+                    What::Person(n) => {
+                        if let Some(f) = chat.faces.get(n) {
+                            one(ctx, f, at + o, size);
+                        }
+                    }
+                    What::More => {
+                        let says = format!("+{rest}");
+                        let l = ctx.text.layout(&says, &TextStyle::new(40.0).weight(Weight::Semibold));
+                        let r = Rect::from_center_size(at + o, Vec2::splat(size));
+                        let mut p = ctx.painter(layer, Rect::EVERYTHING);
+                        p.opacity = seen;
+                        p.fill(r, Corner::Capsule, DARK.alpha(0.45));
+                        p.text_centered(r, &l, Color::WHITE, (size * 0.84 / l.size.x.max(1.0)).min(size * 0.52 / 40.0));
+                    }
+                }
             }
         } else {
             if let Some(f) = chat.faces.first() {
@@ -200,10 +267,11 @@ impl Pools {
             p.shadow(r.expand2(vec2(3.0, -2.0)), Corner::Capsule, 7.0, Color::black(0.5 * bead * name));
             p.text(r.min, &l, if missed { super::calls::RED } else { Color::white(0.86) }.fade(bead * name));
         }
-        // It is muted: a crossed out bell at the lower right.
+        // It is muted: a crossed out bell at its edge.
         let quiet = ctx.animate_bool(Id::new(("quiet", k)), chat.row.muted > super::talk::now() && b.size() > 34.0, Tuning::SMOOTH) * (1.0 - b.opened());
         if quiet > 0.02 {
-            let c = at + vec2(s * 0.33, s * 0.33);
+            // In a group the number of people is there.
+            let c = at + if chat.group() { vec2(-0.29, -0.37) } else { vec2(0.33, 0.33) } * s;
             let mut p = ctx.painter(layer, Rect::EVERYTHING);
             p.opacity = seen * quiet;
             p.fill(Rect::from_center_size(c, Vec2::splat(24.0 * quiet)), Corner::Capsule, MILK);
@@ -310,5 +378,32 @@ impl Pools {
         p.opacity = seen;
         p.shadow(r.expand(4.0), Corner::Capsule, 10.0, INK.alpha(0.5));
         p.text(r.min, &l, Color::WHITE);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_group_shows_what_it_has_room_for() {
+        let what = |photo, crowd, s, one| cluster(photo, crowd, s, one).into_iter().map(|d| d.0).collect::<Vec<_>>();
+        use What::*;
+        assert_eq!(what(true, (3, 10), 120.0, 0.0), [Photo, Person(0), Person(1), Person(2), More]);
+        assert_eq!(what(true, (3, 0), 120.0, 0.0), [Photo, Person(0), Person(1), Person(2)]);
+        assert_eq!(what(true, (3, 10), 78.0, 0.0), [Photo, More]);
+        assert_eq!(what(true, (3, 0), 78.0, 0.0), [Photo, More]);
+        assert_eq!(what(true, (0, 0), 78.0, 0.0), [Photo]);
+        assert_eq!(what(true, (3, 10), 48.0, 0.0), [Photo]);
+        assert_eq!(what(true, (3, 10), 120.0, 1.0), [Photo]);
+        assert_eq!(what(false, (3, 10), 120.0, 0.0), [Person(0), Person(1), Person(2), More]);
+        assert_eq!(what(false, (3, 10), 48.0, 0.0), [Person(0), Person(1), Person(2)]);
+        // Nobody lies on somebody else.
+        let all = cluster(true, (3, 10), 120.0, 0.0);
+        for (n, a) in all.iter().enumerate() {
+            for b in &all[n + 1..] {
+                assert!((a.1 - b.1).length() >= (a.3 + b.3) * 0.5, "{a:?} {b:?}");
+            }
+        }
     }
 }
