@@ -437,7 +437,8 @@ impl Pools {
 
     /// Everything in this chat was seen.
     pub(super) fn seen(&mut self, k: usize) {
-        if !self.made_up && !self.office.front {
+        // Nobody reads what is behind the notch.
+        if self.hushed() || (!self.made_up && !self.office.front) {
             return;
         }
         let id = self.chats[k].row.id.clone();

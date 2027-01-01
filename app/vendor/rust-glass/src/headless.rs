@@ -25,6 +25,21 @@ pub struct Headless {
     peaks: Peaks,
 }
 
+const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+
+fn target(gpu: &Gpu, width: u32, height: u32) -> wgpu::Texture {
+    gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("headless"),
+        size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    })
+}
+
 impl Headless {
     /// Creates a host that renders `width` by `height` pixels at
     /// `pixels_per_point`.
@@ -35,20 +50,11 @@ impl Headless {
     pub fn new(width: u32, height: u32, pixels_per_point: f32) -> Result<Self, String> {
         let ppp = pixels_per_point;
         let gpu = Gpu::new(Gpu::instance(false), None, true)?;
-        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let format = FORMAT;
         let renderer = Renderer::new(&gpu, format);
         let mut ctx = Context::new();
         ctx.quality = crate::Quality::Full;
-        let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("headless"),
-            size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-        });
+        let target = target(&gpu, width, height);
         Ok(Self {
             ctx,
             gpu,
@@ -66,6 +72,13 @@ impl Headless {
     /// Returns the name and backend of the GPU in use.
     pub fn describe(&self) -> String {
         self.gpu.describe()
+    }
+
+    /// Another size, in pixels.
+    pub fn resize(&mut self, width: u32, height: u32) {
+        self.size = (width.max(1), height.max(1));
+        self.target = target(&self.gpu, self.size.0, self.size.1);
+        self.view = self.target.create_view(&Default::default());
     }
 
     fn size_points(&self) -> Vec2 {

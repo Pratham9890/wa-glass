@@ -169,9 +169,8 @@ impl Pools {
         ctx.request_repaint();
     }
 
-    /// In every frame: whether nothing else may be drawn. Also locks after a
-    /// while without you.
-    pub(super) fn locked(&mut self, ctx: &mut Context, shell: &mut Shell) -> bool {
+    /// Locks after a while without you. Also while only the notch is there.
+    pub(super) fn lock_waits(&mut self, ctx: &mut Context, shell: &mut Shell) {
         let used = !ctx.input.keys.is_empty() || ctx.input.delta != Vec2::ZERO || self.called();
         if used {
             self.lock.used = Instant::now();
@@ -184,6 +183,12 @@ impl Pools {
                 ctx.request_repaint_after(std::time::Duration::from_secs_f64(left + 0.1));
             }
         }
+    }
+
+    /// In every frame: whether nothing else may be drawn. Also locks after a
+    /// while without you.
+    pub(super) fn locked(&mut self, ctx: &mut Context, shell: &mut Shell) -> bool {
+        self.lock_waits(ctx, shell);
         if !self.lock.on && !self.lock.panel.there() {
             return false;
         }

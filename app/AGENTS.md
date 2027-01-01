@@ -12,7 +12,8 @@ rust-glass, no web page. Notes for whoever works on it next, human or AI.
   - `life.rs` new messages, typing, coming forward. `people.rs` made-up people for tests.
   - `panel.rs` a sheet of its own, used by `login.rs`, `accounts.rs`, `pick.rs`, `emoji.rs`, `list.rs`, `parcel.rs`.
   - `side.rs` side mode: the notch at the edge (a drop only in your hand), the strip, floating chats, and `put_down`: minimized during a call only that
-    is left (`Side::up`), nothing else is drawn. `react.rs` reactions. `photo.rs` a lifted photo, and from one to the next.
+    is left (`Side::up`), without one only the notch (`Side::down`), nothing else is drawn and nothing counts as read. Side mode is not in the taskbar or
+    Alt+Tab, only in the tray (`reachable` in `tell.rs`). `react.rs` reactions. `photo.rs` a lifted photo, and from one to the next.
   - `hand.rs` a file that is let go at the edge: the people around it, and the pool with preview, caption and Send. It uses
     the files of `parcel.rs`. Letting go never sends, only Send does.
   - `trade.rs` things that take the place of others: `trade` for another page, `row` for lists that sort themselves anew,
@@ -64,7 +65,7 @@ If plain `cargo` doesn't work: `& "$env:LOCALAPPDATA\glass-tools\cargo.ps1" buil
 
 - `shots.ps1`: all pictures in two sizes, every part at the same time. This is the full run: `--shots` alone takes only
   the first part.
-- `SHOTS_ONLY=second` to `fourteenth`, `side` or `calls`, with `--shots`: only those scenes. In side mode grey is where the desktop shows.
+- `SHOTS_ONLY=second` to `fourteenth`, `side`, `notch` or `calls`, with `--shots`: only those scenes. In side mode grey is where the desktop shows.
 - `cargo build --profile quick`: builds faster, for looking at pictures. The exe is in `target\quick\`.
 - `--check file.txt --aside --stand-in` measures side mode, also while the screen is off.
 - `--made-up` starts with made-up people and no connection, with `--call` in a call. `--check file.txt --play --full` measures the speed.

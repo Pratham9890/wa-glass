@@ -58,6 +58,17 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Check the real window in side mode
+        shell: pwsh
+        run: ./side-check.ps1
+
+      - name: Check minimizing side mode with sample accounts
+        if: ${{ !cancelled() }}
+        timeout-minutes: 25
+        env:
+          SHOTS_ONLY: notch
+        run: cargo +stable run --locked --release --bin wa-glass -- --shots pictures/notch --size 1060x480
+
       # Hosted Windows runners render in software. Manual runs keep the full default scene.
       - name: Check the interface with sample accounts
         timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 200 || 12 }}
