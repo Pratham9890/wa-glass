@@ -788,7 +788,7 @@ fn sixth(s: &mut Shots<Pools>) -> Result<(), String> {
     sure(s, "Hold to leave")?;
     s.wait(0.6);
     s.save("left without undo")?;
-    expect(s.find("Undo").is_none() && s.find("Flat 4B").is_none(), "left at once")?;
+    expect(s.find("Undo").is_none() && s.find("You left Flat 4B").is_some(), "left at once")?;
     s.app().undoes = true;
     Ok(())
 }
