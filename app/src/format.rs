@@ -1,6 +1,7 @@
 //! The text of a message: bold, italic, struck out, monospace, code, lists,
 //! quotes, links, and messages that are only emoji.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use glass_kit::prelude::*;
@@ -42,6 +43,9 @@ pub struct Rich {
     /// Lines of a quote: where the line starts, where its text starts, and
     /// where it ends.
     quotes: Vec<(usize, usize, usize)>,
+    /// How large it was the last time, and for which size, width and scale of
+    /// the screen: a long chat is measured anew with every message that comes.
+    known: Cell<Option<([u32; 3], Vec2)>>,
 }
 
 impl Rich {
@@ -175,12 +179,23 @@ impl Rich {
             quotes.push((line, start, end));
         }
         let big = only_emoji(&b.out);
-        Self { text: b.out, big, spans, links, strikes, codes, quotes }
+        Self { text: b.out, big, spans, links, strikes, codes, quotes, known: Cell::default() }
     }
 
     /// The links, in order.
     pub fn links(&self) -> &[Link] {
         &self.links
+    }
+
+    /// How large [`Rich::layout`] makes it.
+    pub fn measure(&self, ui: &mut Ui, size: f32, width: f32) -> Vec2 {
+        let key = [size.to_bits(), width.to_bits(), ui.ctx.pixels_per_point.to_bits()];
+        if let Some((k, known)) = self.known.get() && k == key {
+            return known;
+        }
+        let is = self.layout(ui, size, width).size;
+        self.known.set(Some((key, is)));
+        is
     }
 
     /// Lays it out `size` points large, broken at `width`.

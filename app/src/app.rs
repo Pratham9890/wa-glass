@@ -327,7 +327,12 @@ impl GlassApp for Pools {
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
 
     fn opening(folder: &std::path::Path) -> bool {
-        crate::update::opening(folder)
+        let opens = crate::update::opening(folder);
+        // With made-up people the real ones are not touched.
+        if opens && !crate::update::made_up() {
+            world::open_early(folder);
+        }
+        opens
     }
 
     const OWN_SETTINGS: bool = true;
@@ -335,16 +340,6 @@ impl GlassApp for Pools {
     fn new(ctx: &mut Context, shell: &mut Shell) -> Self {
         ctx.text.add_font(include_bytes!("../art/font/InstrumentSans.ttf").to_vec());
         ctx.text.sans = "Instrument Sans".into();
-        let pictures: [&[u8]; 4] = [
-            include_bytes!("../art/demo/scene1.png"),
-            include_bytes!("../art/demo/scene2.png"),
-            include_bytes!("../art/demo/scene3.png"),
-            include_bytes!("../art/demo/scene4.png"),
-        ];
-        let scenes = pictures.map(|p| {
-            let i = glass_kit::image::load_from_memory(p).expect("a picture of the app").to_rgba8();
-            ctx.add_image(i.width(), i.height(), i.into_raw())
-        });
         let testing = shell.testing;
         let asked = |flag: &str| !testing && std::env::args().any(|a| a == flag);
         if asked("--full") {
@@ -353,7 +348,19 @@ impl GlassApp for Pools {
         // `--play` starts the show at once, to measure how fast it runs, and
         // `--long` does that with a long chat.
         let play = asked("--play");
-        let made_up = shell.testing || play || asked("--aside") || asked("--long") || asked("--made-up");
+        let made_up = shell.testing || crate::update::made_up();
+        // Only the made-up chats show these pictures.
+        let pictures: [&[u8]; 4] = [
+            include_bytes!("../art/demo/scene1.png"),
+            include_bytes!("../art/demo/scene2.png"),
+            include_bytes!("../art/demo/scene3.png"),
+            include_bytes!("../art/demo/scene4.png"),
+        ];
+        let pictures = if made_up { &pictures[..] } else { &[] };
+        let scenes: Vec<ImageId> = pictures.iter().map(|p| {
+            let i = glass_kit::image::load_from_memory(p).expect("a picture of the app").to_rgba8();
+            ctx.add_image(i.width(), i.height(), i.into_raw())
+        }).collect();
         let mut app = Self {
             chats: Vec::new(),
             people: HashMap::new(),
@@ -380,7 +387,7 @@ impl GlassApp for Pools {
             shown: Shown::default(),
             flow: Flow::new(0),
             kept: Vec::new(),
-            scenes: scenes.to_vec(),
+            scenes,
             body: Rect::default(),
             dirty: true,
             photo: None,
@@ -531,7 +538,10 @@ impl GlassApp for Pools {
             return;
         }
         ctx.fade = 1.0 - hush;
-        ctx.ghost = hush > 0.0;
+        // On the way back everything reacts as soon as it can be seen well,
+        // and not only when the last bit of the movement is over.
+        let dead = if self.hushed() { hush > 0.0 } else { hush > 0.5 };
+        ctx.ghost = dead;
         if self.locked(ctx, shell) {
             // A call can still be heard, answered and ended, without names.
             (ctx.fade, ctx.ghost) = (1.0, false);
@@ -567,7 +577,7 @@ impl GlassApp for Pools {
         shell.note_high = self.pond.on;
         self.pond(ctx, shell);
         self.quiet_words(ctx, shell, layer);
-        ctx.ghost = hush > 0.0;
+        ctx.ghost = dead;
         self.photo(ctx, shell, layer);
         self.message_menu(ctx, shell);
         self.options_menu(ctx, shell);
@@ -1170,14 +1180,15 @@ impl Pools {
     // ----- input -----
 
     /// Where a drop is covered by a chat it does not show, as it passes below.
-    fn covered(&self, k: usize) -> bool {
+    /// `open` are the chats that can cover one.
+    fn covered(&self, k: usize, open: &[(usize, Rect)]) -> bool {
         let b = &self.flow.blobs[k];
         // The one in your hand is always on top.
         self.drag.as_ref().is_none_or(|d| d.who != k)
             // One that just closed keeps its face on the way home.
             && !b.gather
             && b.opened() < 0.4
-            && self.flow.blobs.iter().enumerate().any(|(o, c)| o != k && c.opened() > 0.4 && c.card().shrink(6.0).contains(b.head()))
+            && open.iter().any(|(o, card)| *o != k && card.contains(b.head()))
     }
 
     /// A drop, or the name in a chat, that can be clicked and dragged.
@@ -1238,10 +1249,11 @@ impl Pools {
 
     fn drops(&mut self, ctx: &mut Context, shell: &mut Shell, layer: usize) {
         let mut at = None;
+        let open: Vec<(usize, Rect)> = self.flow.blobs.iter().enumerate().filter(|(_, c)| c.opened() > 0.4).map(|(o, c)| (o, c.card().shrink(6.0))).collect();
         for k in 0..self.chats.len() {
             let b = self.flow.blobs[k];
             let size = b.size();
-            let covered = self.covered(k);
+            let covered = self.covered(k, &open);
             if size < 2.0 {
                 self.veil[k] = 1.0 - covered as u8 as f32;
                 ctx.set(Id::new(("veil", k)), Spring::new(self.veil[k]));

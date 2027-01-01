@@ -189,9 +189,18 @@ fn args() -> Vec<String> {
     std::env::args().skip(1).filter(|a| a != "--updated" && a != "--update-failed").collect()
 }
 
+/// The app was started to show made-up people.
+pub fn made_up() -> bool {
+    asked(&["--made-up", "--play", "--long", "--aside"])
+}
+
+fn asked(flags: &[&str]) -> bool {
+    std::env::args().skip(1).any(|a| flags.contains(&a.as_str()))
+}
+
 /// Updates are for people, not for tests and measuring.
 pub fn on() -> bool {
-    TRYING || !args().iter().any(|a| ["--made-up", "--play", "--long", "--aside", "--check", "--shots"].contains(&a.as_str()))
+    TRYING || !(made_up() || asked(&["--check", "--shots"]))
 }
 
 /// The choice in the settings.

@@ -479,7 +479,7 @@ impl<A: App> Host<A> {
         self.info.ui_ms = smooth(self.info.ui_ms, ui_ms);
 
         for u in self.ctx.uploads.drain(..) {
-            let id = live.renderer.add_image(u.w, u.h, &u.rgba, u.mips);
+            let id = live.renderer.add_image(u.w, u.h, &u.rgba, u.mips, &u.small);
             debug_assert_eq!(id, u.id);
         }
         for p in self.ctx.patches.drain(..) {

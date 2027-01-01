@@ -1286,7 +1286,7 @@ impl Pools {
             }
             let most = pic.map_or((inner * 0.88).min(440.0), |p| p.x) - 2.0 * PAD.x;
             let plate = m.kind != Kind::Note && if pic.is_some() { !bare_photo(m) } else { !bare(m) };
-            let mut size = if m.rich.text.is_empty() { Vec2::ZERO } else { m.rich.layout(ui, self.size, most).size };
+            let mut size = if m.rich.text.is_empty() { Vec2::ZERO } else { m.rich.measure(ui, self.size, most) };
             if let Some((_, name, about)) = self.thing(m) {
                 let a = ui.layout_text(&name, &TextStyle::new(14.0).weight(Weight::Semibold)).size;
                 // What is said there changes while a file comes.

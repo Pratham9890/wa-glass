@@ -934,10 +934,8 @@ impl Inner {
                 self.drop_files(files);
             }
         }
-        let new = self.store.add(vec![message.clone()])? > 0;
-        if new && !message.own && news && message.chat != STATUS {
-            self.store.add_unread(&message.chat, 1)?;
-        }
+        // Both at once: each time the disk has to be done with it.
+        self.store.add_news(message.clone(), !message.own && news && message.chat != STATUS)?;
         if news {
             if message.media.is_some() {
                 // From the database, so a file that is here stays with it.

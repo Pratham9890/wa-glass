@@ -409,33 +409,10 @@ pub fn shrink(p: &RgbaImage) -> RgbaImage {
 
 /// The picture and all its smaller sizes down to one pixel.
 fn levels(p: RgbaImage) -> Levels {
-    let (mut w, mut h) = p.dimensions();
-    let mut levels = vec![(w, h, p.into_raw())];
-    while w.max(h) > 1 {
-        let next = half(&levels[levels.len() - 1].2, w, h);
-        (w, h) = ((w / 2).max(1), (h / 2).max(1));
-        levels.push((w, h, next));
-    }
-    levels
-}
-
-/// Every pixel is the average of four.
-fn half(src: &[u8], w: u32, h: u32) -> Vec<u8> {
-    let (w, h) = (w as usize, h as usize);
-    let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
-    let mut out = vec![0u8; nw * nh * 4];
-    for (y, line) in out.chunks_exact_mut(nw * 4).enumerate() {
-        let a = &src[(y * 2).min(h - 1) * w * 4..][..w * 4];
-        let b = &src[(y * 2 + 1).min(h - 1) * w * 4..][..w * 4];
-        for (x, px) in line.chunks_exact_mut(4).enumerate() {
-            let (l, r) = ((x * 2).min(w - 1) * 4, (x * 2 + 1).min(w - 1) * 4);
-            for c in 0..4 {
-                let sum = a[l + c] as u32 + a[r + c] as u32 + b[l + c] as u32 + b[r + c] as u32;
-                px[c] = ((sum + 2) / 4) as u8;
-            }
-        }
-    }
-    out
+    let (w, h) = p.dimensions();
+    let small = rust_glass::halves(w, h, &p);
+    let small = (1..).zip(small).map(|(n, rgba)| ((w >> n).max(1), (h >> n).max(1), rgba));
+    std::iter::once((w, h, p.into_raw())).chain(small).collect()
 }
 
 #[cfg(test)]
@@ -443,13 +420,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn smaller_sizes_are_averages() {
-        let px = |v: u8| [v, v, v, 255];
-        let src: Vec<u8> = [0, 100, 50, 50, 100, 200, 50, 50].into_iter().flat_map(px).collect();
-        assert_eq!(half(&src, 4, 2), [px(100), px(50)].concat());
-        assert_eq!(half(&px(7), 1, 1), px(7));
-        assert_eq!(half(&[px(0), px(10), px(90)].concat(), 3, 1), px(5));
-        assert_eq!(levels(RgbaImage::new(5, 3)).len(), 3);
+    fn smaller_sizes_know_their_size() {
+        let all = levels(RgbaImage::new(5, 3));
+        assert_eq!(all.iter().map(|l| (l.0, l.1)).collect::<Vec<_>>(), [(5, 3), (2, 1), (1, 1)]);
+        assert!(all.iter().all(|(w, h, rgba)| rgba.len() == (w * h * 4) as usize));
     }
 
     #[test]
