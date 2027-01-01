@@ -226,6 +226,18 @@ enum Act {
 /// Dark enough to be read over any picture.
 const DOOR: Color = Color::hex(0x23262e);
 
+/// A picture in a place of another shape, with nothing of it cut off: what
+/// somebody shows on their screen has words up to its edges.
+fn whole(p: &mut Painter, r: Rect, corner: f32, i: ImageId, shape: f32) {
+    let odd = (shape / (r.width() / r.height().max(1.0)) - 1.0).abs() > 0.03;
+    if odd {
+        p.fill(r, corner, Color::black(0.5));
+        p.image(contain(shape, r), corner.min(12.0), i, rect(0.0, 0.0, 1.0, 1.0), Color::WHITE);
+    } else {
+        p.image(r, corner, i, cover(shape, r), Color::WHITE);
+    }
+}
+
 impl Pools {
     // ----- how it begins and ends -----
 
@@ -815,14 +827,7 @@ impl Pools {
         let r = all.shrink(1.0);
         let shape = w as f32 / h.max(1) as f32;
         let mut p = ui.painter();
-        // In a sheet of another shape nothing of the picture is cut off.
-        let odd = (shape / (r.width() / r.height()) - 1.0).abs() > 0.25;
-        if odd {
-            p.fill(r, 29.0, Color::black(0.5));
-            p.image(contain(shape, r), 12.0, i, rect(0.0, 0.0, 1.0, 1.0), Color::WHITE);
-        } else {
-            p.image(r, 29.0, i, cover(shape, r), Color::WHITE);
-        }
+        whole(&mut p, r, 29.0, i, shape);
         let up = vec2(0.0, 1.0);
         let (dark, clear) = (Color::black(0.55), Color::black(0.0));
         let m = p.add_mask(r, 29.0, false, Feather::default());
@@ -918,7 +923,7 @@ impl Pools {
         let text = if note.is_empty() { name.to_string() } else { format!("{name}, {note}") };
         if let Some((i, (w, h))) = film {
             let mut p = ui.painter();
-            p.image(r, 18.0, i, cover(w as f32 / h.max(1) as f32, r), Color::WHITE);
+            whole(&mut p, r, 18.0, i, w as f32 / h.max(1) as f32);
             let m = p.add_mask(r, 18.0, false, Feather::default());
             p.with_mask(m, |p| p.gradient(Rect { min: vec2(r.min.x, r.max.y - 46.0), max: r.max }, 0.0, Color::black(0.0), Color::black(0.55), vec2(0.0, 1.0)));
             let l = fit(ui, &text, &TextStyle::new(12.5).weight(Weight::Semibold), r.width() - 24.0 - if muted { 22.0 } else { 0.0 });
