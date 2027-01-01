@@ -3,10 +3,10 @@
 
 use glass_kit::prelude::*;
 
-use super::change::Wipe;
 use super::form::{self, End, Pic};
 use super::list::What;
 use super::sheets::{Go, MOST, Page};
+use super::sure::Sure;
 use super::{Pools, talk};
 use crate::model::*;
 
@@ -206,10 +206,10 @@ impl Pools {
         if rest > 0 {
             form::words(ui, &format!("{rest} more. Search to find them."));
         }
-        ui.space(6.0);
-        if form::bad(ui, "Leave group") {
-            self.sheets.go = Some(Go::Close);
-            self.leave_group(ui.ctx, shell, chat);
+        // Away from the people, so nobody meets it while scrolling. It only asks.
+        ui.space(22.0);
+        if form::row(ui, Id::new("leave group"), Pic::Icon(Icon::Leave), "Leave group", "", End::Go).clicked {
+            to = Some(Page::Sure(Sure::Leave(chat.clone())));
         }
         if let Some(p) = to {
             self.sheets.go = Some(Go::To(p));
@@ -218,12 +218,13 @@ impl Pools {
 
     pub(super) fn leave_group(&mut self, ctx: &mut Context, shell: &mut Shell, chat: &str) {
         let says = format!("You left {}", self.title_of(chat));
-        self.hold(ctx, shell, Ask::GroupChange { chat: chat.into(), what: GroupChange::Leave }, None, Some(chat.into()), says);
+        self.hold(ctx, shell, Ask::GroupChange { chat: chat.into(), what: GroupChange::Leave }, None, Some(chat.into()), says.clone());
         if let Some(k) = self.chat_of(chat) {
             self.close(k);
             self.chats[k].gone = true;
             self.hide_some();
         }
+        self.for_good(shell, says);
         self.dirty = true;
     }
 
@@ -485,25 +486,21 @@ impl Pools {
                 });
             }
             if !m.owner && form::bad(ui, &format!("Remove {name} from the group")) {
-                let old = self.sheets.groups.get(chat).cloned();
-                self.hold(ui.ctx, shell, Ask::GroupChange { chat: chat.clone(), what: GroupChange::Remove(who.clone()) }, old, None, format!("{name} is not in the group any more"));
-                if let Some(g) = self.sheets.groups.get_mut(chat) {
-                    g.members.retain(|m| m.who != *who);
-                }
-                self.sheets.go = Some(Go::Back);
+                self.sheets.go = Some(Go::To(Page::Sure(Sure::Remove(chat.clone(), who.clone()))));
             }
         }
         if group.is_none() && *who != self.me() {
             ui.space(6.0);
             let blocked = self.blocked.contains(who);
             if form::bad(ui, if blocked { "Unblock" } else { "Block" }) {
-                self.block(shell, who, !blocked);
+                if blocked {
+                    self.block(shell, who, false);
+                } else {
+                    self.sheets.go = Some(Go::To(Page::Sure(Sure::Block(who.clone()))));
+                }
             }
-            if let Some(k) = k
-                && form::bad(ui, "Report to WhatsApp")
-            {
-                self.sheets.go = Some(Go::Close);
-                self.wipe(ui.ctx, shell, k, Wipe::Report);
+            if k.is_some() && form::bad(ui, "Report to WhatsApp") {
+                self.sheets.go = Some(Go::To(Page::Sure(Sure::Report(who.clone()))));
             }
         }
     }

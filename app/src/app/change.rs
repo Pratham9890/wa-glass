@@ -193,11 +193,13 @@ impl Pools {
         }
         self.wiped = Some(Wiped { chat, what, upto, lines, until: ctx.time + UNDO_FOR });
         self.teller.sounds.play(crate::app::sounds::Cue::Delete);
-        shell.say_undo(match what {
+        let says = match what {
             Wipe::Clear => format!("{name} cleared. Starred messages were kept."),
             Wipe::Delete => format!("{name} deleted"),
             Wipe::Report => format!("{name} reported to WhatsApp"),
-        });
+        };
+        shell.say_undo(says.clone());
+        self.for_good(shell, says);
         ctx.request_repaint();
     }
 

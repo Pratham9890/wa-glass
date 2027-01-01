@@ -34,6 +34,7 @@ mod options;
 pub mod paint;
 pub mod panel;
 pub mod hand;
+mod hold;
 pub mod parcel;
 pub mod people;
 mod photo;
@@ -46,6 +47,7 @@ mod ring;
 pub mod round;
 pub mod sheets;
 mod side;
+pub mod sure;
 pub mod talk;
 mod tell;
 mod sounds;
@@ -216,6 +218,8 @@ pub struct Pools {
     keep_archived: bool,
     /// Enter sends, with Shift it starts a new line. Otherwise the other way.
     enter_sends: bool,
+    /// What was confirmed by holding a button can still be undone for a moment.
+    pub undoes: bool,
     /// Color and picture of chats that have none of their own.
     pub usual: (u8, String),
     pub side: side::Side,
@@ -433,6 +437,7 @@ impl GlassApp for Pools {
             new_timer: shell.settings.read("new timer").unwrap_or(0),
             keep_archived: shell.settings.read("keep archived").unwrap_or(true),
             enter_sends: shell.settings.read("enter sends").unwrap_or(true),
+            undoes: shell.settings.read("undo").unwrap_or(true),
             usual: (shell.settings.read("paint").unwrap_or(0), theme::usual_file(shell)),
             side: side::Side::new(shell),
             blocked: HashSet::new(),
