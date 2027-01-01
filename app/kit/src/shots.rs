@@ -49,6 +49,10 @@ pub struct Shots<A> {
     reel: Option<crate::reel::Reel>,
     /// Where the mouse is, and whether it is pressed.
     pub mouse: (Vec2, bool),
+    /// The mouse carries a file from another app.
+    pub carry: bool,
+    /// How fast time goes, 1 as usual.
+    pub speed: f64,
 }
 
 /// A PDF with one page and a red square on it, for tests.
@@ -82,7 +86,10 @@ impl<A: GlassApp> Shots<A> {
                 _ => {}
             }
         }
-        self.host.step(&mut self.app, FRAME, events);
+        if self.carry {
+            self.host.ctx.files_over = Some(self.mouse.0);
+        }
+        self.host.step(&mut self.app, FRAME * self.speed, events);
         if let Err(e) = self.record() {
             panic!("{e}");
         }
@@ -105,7 +112,7 @@ impl<A: GlassApp> Shots<A> {
         let nodes: Vec<String> = self.host.ctx.access_nodes().iter().filter(|n| !n.label.is_empty())
             .map(|n| format!("[{},{:.2},{:.2},{:.2},{:.2}]", quoted(&n.label), n.rect.min.x, n.rect.min.y, n.rect.max.x, n.rect.max.y)).collect();
         let (at, down) = self.mouse;
-        let line = format!("{{\"n\":{},\"x\":{:.3},\"y\":{:.3},\"down\":{down},\"cues\":[{}],\"nodes\":[{}]}}", reel.frame, at.x, at.y, cues.join(","), nodes.join(","));
+        let line = format!("{{\"n\":{},\"x\":{:.3},\"y\":{:.3},\"down\":{down},\"carry\":{},\"cues\":[{}],\"nodes\":[{}]}}", reel.frame, at.x, at.y, self.carry, cues.join(","), nodes.join(","));
         let pixels = self.host.pixels();
         reel.add(&pixels, &line)
     }
@@ -528,7 +535,7 @@ pub(crate) fn run<A: GlassApp>(dir: &str, size: (f32, f32), script: fn(&mut Shot
             None => wall.resize_exact(3360, 2100, imageops::FilterType::Triangle).to_rgba8(),
         };
         let app = Host::<A>::new(data.clone(), Some(wall), None);
-        let mut s = Shots { host, app, dir: dir.clone(), n: 0, problems: Vec::new(), size: pixels, reel: None, mouse: (Vec2::ZERO, false) };
+        let mut s = Shots { host, app, dir: dir.clone(), n: 0, problems: Vec::new(), size: pixels, reel: None, mouse: (Vec2::ZERO, false), carry: false, speed: 1.0 };
         s.app.setup(&mut s.host.ctx);
         s.rest();
         let done = script(&mut s);

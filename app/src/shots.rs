@@ -2366,6 +2366,39 @@ fn film_step(s: &mut Shots<Pools>, line: &str) -> Result<(), String> {
                 }
             }
         }
+        "rclick" => s.step(&[Event::SecondaryDown]),
+        "speed" => s.speed = number(0)? as f64,
+        // A file from another app, in the hand or let go.
+        "carry" => s.carry = true,
+        "drop" => {
+            s.carry = false;
+            let (file, at) = (std::path::PathBuf::from(rest), s.mouse.0);
+            s.with(|a, ctx, shell| {
+                ctx.files_over = Some(at);
+                glass_kit::shell::GlassApp::dropped(a, ctx, shell, &file);
+                ctx.files_over = None;
+                ctx.request_repaint();
+            });
+            s.step(&[]);
+        }
+        "voice" => {
+            let k = number(0)? as usize;
+            let detail = word(1).to_string();
+            s.with(|a, ctx, _| {
+                let who = a.chats[k].row.id.clone();
+                let wave = (0..64).map(|n| (24.0 + 66.0 * ((n as f32 * 0.45).sin() * (n as f32 * 0.17).cos()).abs()) as u8).collect();
+                let m = Message { id: format!("spoken {detail}"), chat: who.clone(), sender: who, time: crate::app::talk::now(), kind: Kind::Voice, detail, more: crate::model::More::Voice { wave, song: false }, ..Default::default() };
+                a.came(ctx, m);
+            });
+            s.step(&[]);
+        }
+        // The other person of the call turns the camera on.
+        "sees" => {
+            if let Some(c) = &mut s.app().line.now {
+                c.sees = true;
+            }
+            s.step(&[]);
+        }
         "escape" => s.step(&[Event::Key(Key::Escape)]),
         "enter" => s.step(&[Event::Key(Key::Enter)]),
         "scroll" => s.step(&[Event::Scroll(vec2(0.0, number(0)?))]),

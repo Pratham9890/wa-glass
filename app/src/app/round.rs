@@ -87,7 +87,37 @@ impl Round {
 }
 
 /// Somebody who is not there, for made-up people.
+/// What the camera in the film sees: a picture from `FILM_VIEW`, held by hand.
+fn held_view(t: f32) -> Option<Picture> {
+    static VIEW: std::sync::OnceLock<Option<image::RgbaImage>> = std::sync::OnceLock::new();
+    if !glass_kit::reel::on() {
+        return None;
+    }
+    let view = VIEW.get_or_init(|| Some(image::open(std::env::var_os("FILM_VIEW")?).ok()?.to_rgba8())).as_ref()?;
+    let (w, h) = (960u32, 720u32);
+    let room = vec2(view.width() as f32 - w as f32 - 2.0, view.height() as f32 - h as f32 - 2.0).max(Vec2::ZERO);
+    let at = vec2(0.5 + 0.28 * (t * 0.31).sin() + 0.03 * (t * 1.7).sin(), 0.5 + 0.2 * (t * 0.43).cos() + 0.04 * (t * 1.3).sin());
+    let (x, y) = ((room.x * at.x).max(0.0), (room.y * at.y).max(0.0));
+    let (fx, fy) = (x.fract(), y.fract());
+    let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+    for j in 0..h {
+        for i in 0..w {
+            let p = |a: u32, b: u32| view.get_pixel((x as u32 + i + a).min(view.width() - 1), (y as u32 + j + b).min(view.height() - 1)).0;
+            let (a, b, c, d) = (p(0, 0), p(1, 0), p(0, 1), p(1, 1));
+            for n in 0..4 {
+                let up = a[n] as f32 * (1.0 - fx) + b[n] as f32 * fx;
+                let low = c[n] as f32 * (1.0 - fx) + d[n] as f32 * fx;
+                rgba.push((up * (1.0 - fy) + low * fy) as u8);
+            }
+        }
+    }
+    Some(Picture { width: w, height: h, rgba })
+}
+
 pub fn made_face(t: f32, side: u32) -> Picture {
+    if let Some(p) = held_view(t) {
+        return p;
+    }
     let s = side as f32;
     let c = vec2(s * (0.5 + 0.04 * (t * 1.3).sin()), s * 0.42);
     let rgba = (0..side * side)
