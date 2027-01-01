@@ -71,13 +71,25 @@ jobs:
           $password = ConvertTo-SecureString "Aa1!$([guid]::NewGuid())" -AsPlainText -Force
           $null = New-LocalUser visitor -Password $password
           Add-LocalGroupMember -Group Users -Member visitor
-          $who = [pscredential]::new("$env:COMPUTERNAME\visitor", $password)
-          $order = "-NoProfile -ExecutionPolicy Bypass -File $there\test.ps1 -New $there\$new -Old $there\WA-Glass-0.9.0-Setup-x64.exe -Exe $there\wa-glass.exe -Standard"
-          $p = Start-Process (Get-Command pwsh).Source $order -Credential $who -LoadUserProfile -WorkingDirectory $there -PassThru `
-            -RedirectStandardOutput "$env:RUNNER_TEMP\out.txt" -RedirectStandardError "$env:RUNNER_TEMP\err.txt"
-          $null = $p.Handle
+          # Leave Environment untouched so Windows builds it for visitor at logon,
+          # before PowerShell or the shell can cache runneradmin's known folders.
+          $info = [Diagnostics.ProcessStartInfo]::new((Get-Command pwsh).Source)
+          $info.UseShellExecute = $false
+          $info.UserName = 'visitor'
+          $info.Domain = $env:COMPUTERNAME
+          $info.Password = $password
+          $info.LoadUserProfile = $true
+          $info.WorkingDirectory = $there
+          $info.Arguments = "-NoProfile -ExecutionPolicy Bypass -File $there\test.ps1 -New $there\$new -Old $there\WA-Glass-0.9.0-Setup-x64.exe -Exe $there\wa-glass.exe -Standard"
+          $info.RedirectStandardOutput = $true
+          $info.RedirectStandardError = $true
+          $p = [Diagnostics.Process]::Start($info)
+          $stdout = $p.StandardOutput.ReadToEndAsync()
+          $stderr = $p.StandardError.ReadToEndAsync()
           $ended = $p.WaitForExit(600000)
-          Get-Content "$env:RUNNER_TEMP\out.txt", "$env:RUNNER_TEMP\err.txt"
+          if (-not $ended) { $p.Kill($true) }
+          $stdout.GetAwaiter().GetResult()
+          $stderr.GetAwaiter().GetResult()
           if (-not $ended) { throw 'It did not end.' }
           if ($p.ExitCode) { throw "It ended with $($p.ExitCode)" }
 
