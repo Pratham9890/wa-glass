@@ -758,8 +758,21 @@ mod tests {
         assert_eq!(f.size(), Some((320, 180)));
         // From the middle on.
         f.seek(1.0);
-        std::thread::sleep(Duration::from_millis(900));
-        assert!(f.at() >= 1.0 && f.picture().is_some());
+        // Seeking is asynchronous. A decoder can return an earlier keyframe
+        // before it reaches the requested position, especially on a busy runner.
+        let start = Instant::now();
+        loop {
+            if let Some(problem) = f.problem() {
+                panic!("seek failed: {problem}");
+            }
+            let ready = f.reel.0.lock().unwrap().pictures.front().is_some_and(|(t, _)| *t >= 0.98);
+            if f.picture().is_some() && ready && f.at() >= 1.0 {
+                break;
+            }
+            assert!(start.elapsed() < Duration::from_secs(20),
+                "no frame after seek: at={}, ready={ready}, over={}", f.at(), f.over());
+            std::thread::sleep(Duration::from_millis(5));
+        }
         drop(f);
         std::thread::sleep(Duration::from_millis(400));
         std::fs::remove_file(file).unwrap();
