@@ -1175,6 +1175,7 @@ impl Pools {
             && let Some(p) = r.pointer
         {
             self.drag = Some(Drag { who: k, from: p, off: self.flow.blobs[k].head() - p, moved: false });
+            self.side.near = None;
         }
         if r.double_clicked && self.flow.wide[k] > 0.0 {
             self.drag = None;
