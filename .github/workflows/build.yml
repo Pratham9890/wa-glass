@@ -53,7 +53,7 @@ jobs:
 
       - name: Check sound settings with sample accounts
         env:
-          SHOTS_ONLY: thirteenth
+          SHOTS_ONLY: ${{ github.event_name == 'push' && 'sounds' || 'thirteenth' }}
         run: cargo +stable run --locked --release --bin wa-glass -- --shots pictures/settings
 
       - name: Upload sample screenshots and report
