@@ -31,7 +31,7 @@ jobs:
           workspaces: app
 
       - name: Test the app and kit
-        run: cargo +stable test --locked --release --workspace --exclude rust-glass --lib --bins
+        run: cargo +stable test --locked --release --workspace --exclude rust-glass --lib --bins --test page
 
       - name: Build the Windows executable
         run: cargo +stable build --locked --release --bin wa-glass
