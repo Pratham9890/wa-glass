@@ -206,6 +206,7 @@ impl Pools {
             let area = Rect { min: b.at(x - 95.0, 218.0), max: b.at(x + 95.0, 318.0) };
             let row = b.px(20.5).max(32.0);
             let (map, seen, live, layer) = (b.map, b.seen, b.live, b.layer);
+            let sounds = b.sounds.clone();
             b.ui(names[n], area, |ui| {
                 ui.spacing = 0.0;
                 ui.clip = ui.clip.intersect(area);
@@ -220,7 +221,7 @@ impl Pools {
                             (d.id.as_str(), d.name.as_str(), d.id == now)
                         };
                         let at = vec2(r.min.x + 8.0, r.center().y);
-                        let mut list = Board { ctx: ui.ctx, layer, map, clip: ui.clip, seen, live, grab: &mut None, key: names[n] };
+                        let mut list = Board { sounds: sounds.clone(), ctx: ui.ctx, layer, map, clip: ui.clip, seen, live, grab: &mut None, key: names[n] };
                         let key = Id::new(("device", names[n], id));
                         if list.chip_id(key, &crate::notify::cut(name, 25), at, 0.0, Some(on)).0 {
                             hit = Some(id.to_string());

@@ -319,6 +319,9 @@ impl Pools {
         let Some(c) = &mut self.line.now else { return };
         c.gear = None;
         c.since = if why.is_empty() { ctx.time - BYE } else { ctx.time };
+        if !matches!(c.stage, Stage::Over(_)) {
+            self.teller.sounds.play(super::sounds::Cue::CallEnded);
+        }
         c.stage = Stage::Over(why);
         self.line.cheers = false;
         ctx.request_repaint();
@@ -338,6 +341,7 @@ impl Pools {
             CallNews::Rings if c.stage == Stage::Dials => (c.stage, c.since) = (Stage::Rings, time),
             CallNews::Rings => {}
             CallNews::Talks => {
+                if c.talks.is_none() { self.teller.sounds.play(super::sounds::Cue::CallConnected); }
                 (c.stage, c.since, c.talks) = (Stage::Talks, time, Some(time));
                 if !c.group {
                     c.guests.iter_mut().for_each(|g| g.here = true);
@@ -347,6 +351,14 @@ impl Pools {
             CallNews::People(all) => {
                 // A call with one person gets one of several people.
                 c.group = true;
+                if c.talks.is_some() {
+                    let present = |id: &PersonId| c.guests.iter().any(|g| g.here && g.who == *id);
+                    if all.iter().any(|(id, here)| *here && !present(id)) {
+                        self.teller.sounds.play(super::sounds::Cue::ParticipantJoined);
+                    } else if c.guests.iter().any(|g| g.here && !all.iter().any(|(id, here)| *here && *id == g.who)) {
+                        self.teller.sounds.play(super::sounds::Cue::ParticipantLeft);
+                    }
+                }
                 let mut old = std::mem::take(&mut c.guests);
                 c.guests = all
                     .into_iter()
@@ -402,12 +414,16 @@ impl Pools {
         let Some(c) = &mut self.line.now else { return };
         match &what {
             CallDo::Mute(on) => {
+                use super::sounds::Cue;
+                if c.muted != *on { self.teller.sounds.play(if *on { Cue::MicOff } else { Cue::MicOn }); }
                 c.muted = *on;
                 if let Some(g) = &c.gear {
                     g.mute(*on);
                 }
             }
             CallDo::Camera(on) => {
+                use super::sounds::Cue;
+                if c.camera != *on { self.teller.sounds.play(if *on { Cue::SwitchOn } else { Cue::SwitchOff }); }
                 c.camera = *on;
                 if let Some(g) = &mut c.gear {
                     g.camera(on.then_some(&camera));

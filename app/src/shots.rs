@@ -748,6 +748,49 @@ fn sixth(s: &mut Shots<Pools>) -> Result<(), String> {
     Ok(())
 }
 
+fn sound_settings(s: &mut Shots<Pools>) -> Result<(), String> {
+    let middle = |s: &mut Shots<Pools>, name: &str| s.find(name).map(|r| r.center()).ok_or(format!("no {name}"));
+    s.press_on("App sounds")?;
+    s.rest();
+    let volume = middle(s, "Snap volume")?;
+    s.hold(volume + vec2(50.0, 0.0), volume);
+    s.let_go();
+    s.rest();
+    expect(s.shell().settings.read::<u8>("volume Snap") == Some(50), "snap volume is saved")?;
+    s.press_on("Unsnap")?;
+    s.rest();
+    expect(s.shell().settings.read::<bool>("effect Unsnap") == Some(false), "unsnap is off")?;
+    s.save("app sounds")?;
+    s.press_on("Next")?;
+    s.rest();
+    s.press_on("Preview Tap")?;
+    s.press_on("Tap")?;
+    s.rest();
+    expect(s.shell().settings.read::<bool>("effect Tap") == Some(false), "toggle a polished cue")?;
+    s.press_on("Tap")?;
+    s.press_on("Previous")?;
+    s.rest();
+    s.press_on("Previous")?;
+    s.rest();
+    s.press_on("Preview Connection lost")?;
+    s.press_on("Next")?;
+    s.rest();
+    s.press_on("Auto")?;
+    s.rest();
+    expect(s.shell().settings.read::<bool>("auto gaming") == Some(false), "auto mode disabled independently")?;
+    s.press_on("Auto")?;
+    s.press_on("Gaming mode")?;
+    s.press_on("Sound")?;
+    s.rest();
+    expect(!s.app().teller.rules.sound && s.app().teller.sounds.gaming(), "muted in gaming mode")?;
+    s.press_on("Preview Snap")?;
+    s.press_on("Sound")?;
+    s.press_on("Gaming mode")?;
+    s.press_on("Done")?;
+    s.rest();
+    Ok(())
+}
+
 /// The settings: every pool, and what is moved in it.
 fn thirteenth(s: &mut Shots<Pools>) -> Result<(), String> {
     use crate::app::pond::Place;
@@ -790,30 +833,7 @@ fn thirteenth(s: &mut Shots<Pools>) -> Result<(), String> {
     s.film_with("everything falls into the water", 16, 2)?;
     s.rest();
     s.save("what reaches you")?;
-    s.press_on("App sounds")?;
-    s.rest();
-    let volume = middle(s, "Snap volume")?;
-    s.hold(volume + vec2(50.0, 0.0), volume);
-    s.let_go();
-    s.rest();
-    expect(s.shell().settings.read::<u8>("volume Snap") == Some(50), "snap volume is saved")?;
-    s.press_on("Unsnap")?;
-    s.rest();
-    expect(s.shell().settings.read::<bool>("effect Unsnap") == Some(false), "unsnap is off")?;
-    s.save("app sounds")?;
-    s.press_on("Auto")?;
-    s.rest();
-    expect(s.shell().settings.read::<bool>("auto gaming") == Some(false), "auto mode disabled independently")?;
-    s.press_on("Auto")?;
-    s.press_on("Gaming mode")?;
-    s.press_on("Sound")?;
-    s.rest();
-    expect(!s.app().teller.rules.sound && s.app().teller.sounds.gaming(), "muted in gaming mode")?;
-    s.press_on("Preview Snap")?;
-    s.press_on("Sound")?;
-    s.press_on("Gaming mode")?;
-    s.press_on("Done")?;
-    s.rest();
+    sound_settings(s)?;
     let from = middle(s, "Reactions")?;
     s.hold(from, from + vec2(0.0, 90.0) * k);
     s.let_go();
@@ -2150,6 +2170,11 @@ pub fn script(s: &mut Shots<Pools>) -> Result<(), String> {
         Ok("tenth") => return tenth(s),
         Ok("eleventh") => return eleventh(s),
         Ok("twelfth") => return twelfth(s),
+        Ok("sounds") => {
+            s.with(|a, _, _| a.pond_open(Some(crate::app::pond::Place::Tell)));
+            s.rest();
+            return sound_settings(s);
+        }
         Ok("thirteenth") => return thirteenth(s),
         Ok("fourteenth") => return fourteenth(s),
         Ok("calls") => return calls(s),
@@ -2163,6 +2188,9 @@ pub fn script(s: &mut Shots<Pools>) -> Result<(), String> {
     s.film("a drop opens")?;
     s.save("one chat")?;
     expect(s.app().shown.open == [0], "Maya is open")?;
+    if std::env::var("SHOTS_ONLY").as_deref() == Ok("smoke") {
+        return Ok(());
+    }
 
     s.press_on("Sunday climbers")?;
     s.film("a second one")?;
