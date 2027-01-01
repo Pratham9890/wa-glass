@@ -18,6 +18,8 @@ out here.
 - `Context::window_pos`: where the visible window is, in pixels of the desktop.
 - `Context::window_goal`: the width it is growing to while it fills the screen.
 - `HostCommand::{DragWindow, ResizeWindow, ZoomWindow, Minimize}`.
+- While it is minimized frames keep the size and place it had before.
+- `Headless::resize`.
 - `Cursor::{ResizeVertical, ResizeDown, ResizeUp}`.
 - Render targets grow in steps of 256 pixels, so resizing does not stutter.
 

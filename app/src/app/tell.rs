@@ -1,5 +1,5 @@
 //! What Windows shows: messages beside the clock, the number on the button in
-//! the taskbar, and the icon while the window is closed.
+//! the taskbar, and the icon while the window is closed or in side mode.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
@@ -84,6 +84,12 @@ pub struct Teller {
     ready: bool,
     quit: Arc<AtomicBool>,
     hidden: bool,
+    /// Side mode: neither in the taskbar nor in Alt+Tab, but beside the clock.
+    pub off_taskbar: bool,
+    pub tray: bool,
+    /// The icon beside the clock was clicked.
+    called: Arc<AtomicBool>,
+    waker: Option<glass_kit::rust_glass::context::Waker>,
     /// Clicked in a message of Windows: the account and the chat.
     go: Option<(String, PersonId)>,
 }
@@ -106,6 +112,10 @@ impl Teller {
             ready: false,
             quit: Arc::default(),
             hidden: false,
+            off_taskbar: false,
+            tray: false,
+            called: Arc::default(),
+            waker: ctx.waker(),
             go: None,
         }
     }
@@ -119,7 +129,17 @@ impl Pools {
         }
         let key = shell.settings.read::<char>("sidebar shortcut").unwrap_or('W');
         self.bind_sidebar(ctx, shell, key.is_ascii_uppercase().then_some(key));
-        if shell.testing || self.made_up { return; }
+        if shell.testing { return; }
+        let (window, quit, called, waker) = (shell.window, self.teller.quit.clone(), self.teller.called.clone(), self.teller.waker.clone());
+        tray::menu(&[(1, "Open WA Glass"), (0, ""), (2, "Quit")], move |n| {
+            let flag = if n == 2 { &quit } else { &called };
+            flag.store(true, SeqCst);
+            win::show(window);
+            if let Some(w) = &waker {
+                w.wake();
+            }
+        });
+        if self.made_up { return; }
         let icon = shell.folder.join("icon.png");
         std::thread::spawn(move || {
             let _ = std::fs::write(&icon, include_bytes!("../../art/icon.png"));
@@ -127,16 +147,6 @@ impl Pools {
             // not change what belongs to the one that is installed.
             let name = if glass_kit::place::portable() { "WA Glass Portable" } else { "WA Glass" };
             let _ = tray::register(name, Some(&icon));
-        });
-        let (window, quit, waker) = (shell.window, self.teller.quit.clone(), ctx.waker());
-        tray::menu(&[(1, "Open WA Glass"), (0, ""), (2, "Quit")], move |n| {
-            if n == 2 {
-                quit.store(true, SeqCst);
-            }
-            win::show(window);
-            if let Some(w) = &waker {
-                w.wake();
-            }
         });
         if std::env::args().any(|a| a == "--hidden") {
             self.go_into_tray(shell);
@@ -147,12 +157,40 @@ impl Pools {
         let window = shell.window;
         self.teller.hidden = true;
         win::hide(window);
-        tray::show("WA Glass", move || win::show(window));
+        self.tray_on(shell);
+    }
+
+    fn tray_on(&mut self, shell: &Shell) {
+        self.teller.tray = true;
+        let (window, called, waker) = (shell.window, self.teller.called.clone(), self.teller.waker.clone());
+        tray::show("WA Glass", move || {
+            called.store(true, SeqCst);
+            win::show(window);
+            if let Some(w) = &waker {
+                w.wake();
+            }
+        });
+    }
+
+    /// Every frame: `aside` takes the window out of the taskbar and Alt+Tab.
+    /// The icon beside the clock is there before the button goes.
+    pub(super) fn reachable(&mut self, ctx: &Context, shell: &Shell, aside: bool) {
+        let wanted = (aside || self.teller.hidden) && !self.teller.quit.load(SeqCst);
+        if wanted && !self.teller.tray {
+            self.tray_on(shell);
+        }
+        if std::mem::replace(&mut self.teller.off_taskbar, aside) != aside {
+            win::on_taskbar(shell.window, !aside, ctx.waker());
+        }
+        if !wanted && std::mem::take(&mut self.teller.tray) {
+            tray::hide();
+        }
     }
 
     /// The window is being closed. Returns whether the app ends.
     pub(super) fn ends(&mut self, shell: &mut Shell) -> bool {
         if shell.testing || self.made_up || !self.teller.stay || self.teller.quit.load(SeqCst) || self.office.all.is_empty() {
+            self.teller.tray = false;
             tray::hide();
             return true;
         }
@@ -178,11 +216,21 @@ impl Pools {
         }
         if self.teller.hidden && win::visible(shell.window) {
             self.teller.hidden = false;
-            tray::hide();
+        }
+        if self.teller.called.swap(false, SeqCst) {
+            if self.side.up.is_some() {
+                self.pick_up(ctx, shell);
+            } else if shell.side() && !self.lock.on {
+                self.strip_open(true);
+                ctx.request_repaint();
+            }
         }
         if let Some((key, chat)) = self.teller.go.clone()
             && self.office.going.is_none()
         {
+            if std::mem::take(&mut self.side.down) {
+                self.dirty = true;
+            }
             if key != self.office.key() {
                 if self.office.all.iter().any(|a| a.info.key == key) {
                     self.switch(ctx, shell, &key);
@@ -258,7 +306,9 @@ impl Pools {
 
     fn count_badge(&mut self, shell: &Shell) {
         let count = self.teller.total_unread.saturating_add(self.held_new());
-        if count != self.teller.badge && !shell.testing && !self.made_up {
+        // A new button in the taskbar has no number yet.
+        let anew = win::new_button();
+        if (count != self.teller.badge || anew) && !shell.testing && !self.made_up {
             self.teller.badge = count;
             tray::badge(shell.window, count);
         }
@@ -279,7 +329,7 @@ impl Pools {
         let a = &self.office.all[n];
         let account = if a.info.name.is_empty() { "other account" } else { &a.info.name };
         let k = if here { self.chat_of(&m.chat) } else { None };
-        let front = win::visible(shell.window) && win::in_front(shell.window);
+        let front = !self.hushed() && win::visible(shell.window) && win::in_front(shell.window);
         let name = match k {
             Some(k) => self.chats[k].name.clone(),
             None if here => talk::name_of(&m.chat, &self.people),
@@ -362,7 +412,7 @@ impl Pools {
         let here = n == self.office.now;
         let k = if here { self.chat_of(chat) } else { None };
         let hidden = self.lock.on || k.is_some_and(|k| self.secret(k));
-        let front = win::visible(shell.window) && win::in_front(shell.window);
+        let front = !self.hushed() && win::visible(shell.window) && win::in_front(shell.window);
         let name = if here && !hidden { self.title_of(chat) } else { "New reaction".into() };
         let from = if here && !hidden { talk::name_of(who, &self.people) } else { String::new() };
         let heard = notify::Heard {

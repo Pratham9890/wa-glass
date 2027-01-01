@@ -84,6 +84,82 @@ pub fn shortcut(h: isize, old: Option<char>, new: Option<char>, wake: Option<rus
     true
 }
 
+// Side mode is no window to switch to. winit writes its own styles whenever
+// something about the window changes, so ours are put in on the way.
+const STYLE_ID: usize = 0x4600;
+static OFF_TASKBAR: AtomicBool = AtomicBool::new(false);
+static NEW_BUTTON: AtomicBool = AtomicBool::new(false);
+static BUTTON_WAKE: std::sync::OnceLock<rust_glass::context::Waker> = std::sync::OnceLock::new();
+
+/// The styles that keep a window out of the taskbar and Alt+Tab.
+fn without_button(style: u32) -> u32 {
+    (style | WS_EX_TOOLWINDOW.0) & !WS_EX_APPWINDOW.0
+}
+fn with_button(style: u32) -> u32 {
+    (style | WS_EX_APPWINDOW.0) & !WS_EX_TOOLWINDOW.0
+}
+
+fn button_message() -> u32 {
+    static MESSAGE: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    // SAFETY: a plain call with a text that never changes.
+    *MESSAGE.get_or_init(|| unsafe { RegisterWindowMessageW(windows::core::w!("TaskbarButtonCreated")) })
+}
+
+unsafe extern "system" fn style_proc(
+    h: HWND, msg: u32, w: windows::Win32::Foundation::WPARAM, l: windows::Win32::Foundation::LPARAM,
+    id: usize, _data: usize,
+) -> windows::Win32::Foundation::LRESULT {
+    // SAFETY: this subclass lives on the window thread and retains no pointer.
+    // Windows hands a valid STYLESTRUCT to WM_STYLECHANGING.
+    unsafe {
+        if msg == WM_NCDESTROY {
+            let _ = RemoveWindowSubclass(h, Some(style_proc), id);
+        }
+        let done = DefSubclassProc(h, msg, w, l);
+        if msg == WM_STYLECHANGING && w.0 as i32 == GWL_EXSTYLE.0 && l.0 != 0 && OFF_TASKBAR.load(Ordering::Acquire) {
+            let s = &mut *(l.0 as *mut STYLESTRUCT);
+            s.styleNew = without_button(s.styleNew);
+        } else if msg == button_message() {
+            NEW_BUTTON.store(true, Ordering::Release);
+            if let Some(w) = BUTTON_WAKE.get() { w.wake(); }
+        }
+        done
+    }
+}
+
+/// Whether the window got another button in the taskbar since the last time:
+/// what stood on the old one is gone.
+pub fn new_button() -> bool {
+    NEW_BUTTON.swap(false, Ordering::AcqRel)
+}
+
+/// Takes the window out of the taskbar and Alt+Tab, or puts it back, without
+/// hiding it in between. Call it on the thread of the window.
+pub fn on_taskbar(h: isize, on: bool, wake: Option<rust_glass::context::Waker>) {
+    if testing() {
+        return;
+    }
+    if let Some(w) = wake { let _ = BUTTON_WAKE.set(w); }
+    let hwnd = window(h);
+    // SAFETY: caller owns this window and runs on its message thread.
+    unsafe {
+        // Once is enough: the same procedure and number only replace it.
+        let _ = SetWindowSubclass(hwnd, Some(style_proc), STYLE_ID, 0);
+        OFF_TASKBAR.store(!on, Ordering::Release);
+        let old = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+        let new = if on { with_button(old) } else { without_button(old) };
+        SetWindowLongW(hwnd, GWL_EXSTYLE, new as i32);
+        let _ = SetWindowPos(hwnd, HWND::default(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        // Windows looks at the styles only when a window is shown.
+        if IsWindowVisible(hwnd).as_bool()
+            && let Ok(list) = CoCreateInstance::<_, ITaskbarList>(&TaskbarList, None, CLSCTX_INPROC_SERVER)
+            && list.HrInit().is_ok()
+        {
+            let _ = if on { list.AddTab(hwnd) } else { list.DeleteTab(hwnd) };
+        }
+    }
+}
+
 /// Asks for a folder. It waits for the answer, so call it in a
 /// [`Job`](crate::jobs::Jobs), never in `frame`.
 pub fn choose_folder(h: isize, title: &str) -> Option<PathBuf> {
@@ -377,6 +453,35 @@ pub fn stretch(password: &str, salt: &[u8]) -> Option<[u8; 32]> {
 #[cfg(test)]
 mod tests {
     use super::dib;
+
+    /// Side mode has no button, whatever else changes the styles meanwhile,
+    /// and a window has one again.
+    #[test]
+    fn side_mode_leaves_the_taskbar_and_comes_back() {
+        use windows::Win32::UI::WindowsAndMessaging::*;
+        use windows::core::w;
+        // SAFETY: a hidden window of this thread, destroyed at the end.
+        unsafe {
+            let h = CreateWindowExW(WS_EX_APPWINDOW | WS_EX_ACCEPTFILES, w!("STATIC"), w!(""), WS_POPUP,
+                0, 0, 10, 10, None, None, None, None).unwrap();
+            let style = || GetWindowLongW(h, GWL_EXSTYLE) as u32;
+            let tool = || (style() & WS_EX_TOOLWINDOW.0 != 0, style() & WS_EX_APPWINDOW.0 != 0);
+            assert_eq!(tool(), (false, true));
+            for _ in 0..2 {
+                super::on_taskbar(h.0 as isize, false, None);
+                assert_eq!(tool(), (true, false));
+                // As winit does when the window is laid above all others.
+                SetWindowLongW(h, GWL_EXSTYLE, (WS_EX_APPWINDOW | WS_EX_ACCEPTFILES).0 as i32);
+                assert_eq!(tool(), (true, false));
+                super::on_taskbar(h.0 as isize, true, None);
+                assert_eq!(tool(), (false, true));
+                assert!(style() & WS_EX_ACCEPTFILES.0 != 0, "other styles stay");
+                SetWindowLongW(h, GWL_EXSTYLE, WS_EX_APPWINDOW.0 as i32);
+                assert_eq!(tool(), (false, true));
+            }
+            DestroyWindow(h).unwrap();
+        }
+    }
 
     #[test]
     fn shortcut_conflict_keeps_previous_binding_and_off_releases_it() {

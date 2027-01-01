@@ -274,6 +274,8 @@ struct Host<A: App> {
     trace: Option<Trace>,
     window_dark: Option<bool>,
     float: Option<float::Float>,
+    /// Size and place of the real window when it was not minimized.
+    held: Option<(PhysicalSize<u32>, (i32, i32))>,
 }
 
 /// Opens a window and runs `app` until the window closes.
@@ -306,6 +308,7 @@ pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
         trace: Trace::open(),
         window_dark: None,
         float: None,
+        held: None,
     };
     el.run_app(&mut host).map_err(|e| e.to_string())?;
     match host.error {
@@ -395,7 +398,15 @@ impl<A: App> Host<A> {
     fn frame(&mut self) {
         self.ctx.files_over = if self.files { self.held_at() } else { None };
         let Some(live) = &mut self.live else { return };
-        let PhysicalSize { width, height } = live.window.inner_size();
+        let mut at = (live.window.inner_size(), live.window.inner_position().map_or((0, 0), |p| (p.x, p.y)));
+        // Minimized, Windows makes it as small as a title bar and puts it far
+        // outside. Nothing is laid out for that: it stays as it was.
+        if live.window.is_minimized() == Some(true) {
+            at = self.held.unwrap_or(at);
+        } else {
+            self.held = Some(at);
+        }
+        let (PhysicalSize { width, height }, origin) = at;
         if width == 0 || height == 0 {
             return;
         }
@@ -420,7 +431,6 @@ impl<A: App> Host<A> {
         let stats = live.renderer.poll_stats();
         self.ctx.apply_stats(stats);
         let ppp = live.window.scale_factor() as f32;
-        let origin = live.window.inner_position().map_or((0, 0), |p| (p.x, p.y));
         let window = (width, height);
         // The size of what the app draws, and where it goes in the window.
         let mut grows = false;

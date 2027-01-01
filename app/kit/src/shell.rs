@@ -534,7 +534,7 @@ impl Shell {
             let small = (body.width().min(body.height()) / 420.0).clamp(0.12, 1.0);
             (m.refraction, m.depth) = (m.refraction * small, m.depth * small.max(0.3));
             (m.shadow, m.shadow_radius, m.shadow_y) = (self.tune.shadow, 16.0, 4.0);
-            round = a.round.value.clamp(1.0, body.width().min(body.height()) * 0.5);
+            round = a.round.value.clamp(1.0, (body.width().min(body.height()) * 0.5).max(1.0));
         }
         let mut sheet = Glass::new(body, round, m);
         if self.aside.is_some() {
@@ -800,6 +800,8 @@ pub(crate) struct Host<A> {
     /// A picture that stands in for the desktop.
     pub wall: Option<image::RgbaImage>,
     check: Option<String>,
+    /// For how many seconds that measures.
+    lasts: f64,
     slowest: f32,
     frames: u32,
 }
@@ -807,7 +809,9 @@ pub(crate) struct Host<A> {
 impl<A: GlassApp> Host<A> {
     pub fn new(folder: PathBuf, wall: Option<image::RgbaImage>, check: Option<String>) -> Self {
         let shell = Shell::new(folder, wall.is_some());
-        Self { app: None, shell, wall, check, slowest: 0.0, frames: 0 }
+        let args: Vec<String> = std::env::args().collect();
+        let lasts = args.iter().position(|a| a == "--seconds").and_then(|i| args.get(i + 1)?.parse().ok()).unwrap_or(6.0);
+        Self { app: None, shell, wall, check, lasts, slowest: 0.0, frames: 0 }
     }
 
     fn settings(&mut self, ctx: &mut Context) {
@@ -846,7 +850,7 @@ impl<A: GlassApp> Host<A> {
         let Some(file) = &self.check else { return };
         ctx.request_repaint();
         self.frames += (ctx.time > 2.0) as u32;
-        if ctx.time < 6.0 {
+        if ctx.time < self.lasts {
             return;
         }
         let s = &self.shell;
@@ -987,7 +991,7 @@ fn crash_note(version: &str, at: u64, place: Option<(&str, u32, u32)>) -> String
 /// The exe understands:
 /// - `--shots FOLDER`: runs `script` without a window, see [`crate::shots`].
 ///   With `--size 900x600` in a window of that size.
-/// - `--check FILE`: runs for 6 seconds, writes how fast it was, and ends.
+/// - `--check FILE`: runs for 6 seconds, or `--seconds 40`, writes how fast it was, and ends.
 pub fn start<A: GlassApp>(icon: &[u8], script: fn(&mut Shots<A>) -> Result<(), String>) {
     let args: Vec<String> = std::env::args().collect();
     let value = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1).cloned());
