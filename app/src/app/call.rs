@@ -533,9 +533,9 @@ impl Pools {
                 new.extend(c.guests.iter().take(two).enumerate().map(|(n, g)| (g.who.clone(), super::round::made_face(t + n as f32 * 1.7, 240))));
                 ctx.request_repaint();
             }
-            me = c.camera.then(|| super::round::made_face(ctx.time as f32 + 4.0, 240));
+            me = c.camera.then(|| super::round::my_face(ctx.time as f32 + 4.0, 240));
         } else if made_up && c.camera {
-            me = Some(super::round::made_face(ctx.time as f32 + 4.0, 240));
+            me = Some(super::round::my_face(ctx.time as f32 + 4.0, 240));
         }
         for (who, p) in new {
             clips::put(ctx, &mut c.guest(&who).film, p);

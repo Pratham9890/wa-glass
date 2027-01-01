@@ -93,6 +93,7 @@ impl Maker {
             members: if who.len() > 1 { who.iter().map(|w| w.to_string()).chain([ME.into()]).collect() } else { Vec::new() },
             ..Default::default()
         };
+        let filmed = std::env::var_os("FILM_PLAN").is_some();
         for (n, (from, text, extra)) in all.iter().enumerate() {
             self.count += 1;
             let id = format!("made-up {}", self.count);
@@ -115,6 +116,12 @@ impl Maker {
                 kind,
                 text: text.to_string(),
                 detail: detail.into(),
+                // In the film they are on this PC.
+                more: match extra {
+                    Voice(_) if filmed => crate::model::More::Voice { wave: (0..64).map(|n| (22.0 + 68.0 * ((n as f32 * 0.37).sin() * (n as f32 * 0.21).cos()).abs()) as u8).collect(), song: false },
+                    _ => Default::default(),
+                },
+                media: matches!(extra, File(_)).then(|| crate::model::Media { size: 184_000, file: Some("Cabin booking.pdf".into()), ..Default::default() }).filter(|_| filmed),
                 status: if n + 1 < all.len() { Status::Read } else { Status::Delivered },
                 ..Default::default()
             };
@@ -232,7 +239,7 @@ pub fn world(scenes: &[ImageId], now: i64) -> World {
         .map(|c| c.name.clone())
         .chain(["Ravi".into(), "Yuki".into(), "Zoë".into(), "Carla Montenegro-Vasquez".into()])
         .enumerate()
-        .map(|(n, name)| (name.clone(), Person { id: name.clone(), name, phone: format!("4915100000{n:02}"), ..Default::default() }))
+        .map(|(n, name)| (name.clone(), Person { id: name.clone(), name, phone: format!("4477009000{n:02}"), ..Default::default() }))
         .collect();
     World { chats: m.chats, people, pictures: m.pictures }
 }

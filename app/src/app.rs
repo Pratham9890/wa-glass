@@ -331,8 +331,12 @@ impl GlassApp for Pools {
             include_bytes!("../art/demo/scene3.png"),
             include_bytes!("../art/demo/scene4.png"),
         ];
+        let mut n = 0;
         let scenes = pictures.map(|p| {
-            let i = glass_kit::image::load_from_memory(p).expect("a picture of the app").to_rgba8();
+            // For the film, other pictures from a folder.
+            n += 1;
+            let other = std::env::var_os("FILM_SCENES").and_then(|d| glass_kit::image::open(std::path::PathBuf::from(d).join(format!("scene{n}.jpg"))).ok());
+            let i = other.unwrap_or_else(|| glass_kit::image::load_from_memory(p).expect("a picture of the app")).to_rgba8();
             ctx.add_image(i.width(), i.height(), i.into_raw())
         });
         let testing = shell.testing;
