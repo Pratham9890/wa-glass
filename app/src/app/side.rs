@@ -47,6 +47,9 @@ pub struct Side {
     spots: HashMap<usize, Vec2>,
     /// Pairs joined by dragging. A middle chat may have a neighbour on each side.
     pub(crate) joined: Vec<(usize, usize)>,
+    /// Chats that already stood in reach of the one in your hand when it was
+    /// picked up. They only catch it if it is pushed towards them.
+    pub(super) near: Option<Vec<usize>>,
     /// Chats in an edge: at the right one, and how far down.
     pub tucked: HashMap<usize, (bool, f32)>,
     /// Shows itself, to measure how fast it is: the next step.
@@ -72,11 +75,12 @@ impl Side {
         let right = shell.settings.get("side").is_none_or(|s| s.starts_with('r'));
         let y = shell.settings.read("side height").filter(|y: &f32| y.is_finite()).map_or(0.5, |y| y.clamp(0.05, 0.95));
         let rest = Spring::new(0.0);
-        Self { right, y, open: false, shortcut: None, choosing_key: false, summon: false, t: rest, hold: None, at: Vec2::ZERO, spots: HashMap::new(), joined: Vec::new(), tucked: HashMap::new(), show: None, up: None, down: false, hush: rest, was_hushed: false, tiny: false, gave: false }
+        Self { right, y, open: false, shortcut: None, choosing_key: false, summon: false, t: rest, hold: None, at: Vec2::ZERO, spots: HashMap::new(), joined: Vec::new(), near: None, tucked: HashMap::new(), show: None, up: None, down: false, hush: rest, was_hushed: false, tiny: false, gave: false }
     }
     pub fn clear(&mut self) {
         self.spots.clear();
         self.joined.clear();
+        self.near = None;
         self.tucked.clear();
     }
 }
@@ -133,9 +137,20 @@ fn magnet(mid: Vec2, other: Vec2, width: f32, joined: bool) -> Option<Vec2> {
     {
         return None;
     }
-    let aligned = other + vec2(dx.signum() * (width + 12.0), 0.0);
+    let aligned = beside(mid, other, width);
     let pull = smoothstep(30.0, 82.0, gap.max(dy));
     Some(aligned.lerp(mid, pull))
+}
+
+/// Right beside the other one, on the side where it is.
+fn beside(mid: Vec2, other: Vec2, width: f32) -> Vec2 {
+    other + vec2((mid.x - other.x).signum() * (width + 12.0), 0.0)
+}
+
+/// Picked up within reach of its neighbour: whether it was pushed towards it
+/// since, and not pulled away.
+fn pushed(mid: Vec2, start: Vec2, other: Vec2) -> bool {
+    (start.x - other.x).abs() - (mid.x - other.x).abs() >= 8.0
 }
 
 /// Moves chats apart, sideways if there is room. `first` stays where it is.
@@ -642,13 +657,28 @@ impl Pools {
         let edge = if p.x < area.min.x + NEAR { Some(false) } else if p.x > area.max.x - NEAR { Some(true) } else { None };
         if open && d.moved {
             let raw = mid;
+            let start = raw - p + d.from;
+            let mut near = self.side.near.take().unwrap_or_else(|| {
+                // Others may have been pushed since they got their places.
+                if let Some(s) = &self.flow.side {
+                    self.side.spots.extend(s.chats.iter().map(|(o, r)| (*o, r.center())));
+                }
+                self.shown.open.iter().copied().filter(|o| *o != k && self.side.spots.get(o).is_some_and(|a| magnet(start, *a, size.x, false).is_some())).collect()
+            });
             let mut best = f32::INFINITY;
             for &other in &self.shown.open {
                 if k == other { continue; }
                 let Some(&anchor) = self.side.spots.get(&other) else { continue };
                 let pair = (k.min(other), k.max(other));
                 let joined = self.side.joined.contains(&pair);
-                let target = magnet(raw, anchor, size.x, joined).filter(|_| edge.is_none());
+                let mut target = magnet(raw, anchor, size.x, joined).filter(|_| edge.is_none());
+                if !joined && near.contains(&other) {
+                    if target.is_none() || pushed(raw, start, anchor) {
+                        near.retain(|o| *o != other);
+                    } else {
+                        target = None;
+                    }
+                }
                 if let Some(target) = target {
                     if !joined {
                         self.side.joined.push(pair);
@@ -656,7 +686,8 @@ impl Pools {
                     }
                     let distance = (raw - target).length();
                     if distance < best {
-                        mid = target;
+                        // Let go while the glass is stretched, it pulls back.
+                        mid = if done { beside(raw, anchor, size.x) } else { target };
                         best = distance;
                     }
                 } else if joined {
@@ -664,6 +695,7 @@ impl Pools {
                     self.teller.sounds.play(super::sounds::Cue::Unsnap);
                 }
             }
+            self.side.near = Some(near);
         }
         if !done {
             if open && d.moved && self.side.spots.get(&k) != Some(&mid) {
@@ -748,6 +780,18 @@ mod tests {
             assert!(magnet(near(72.0), at, CHAT.x, false).is_none());
             assert!(magnet(near(110.0), at, CHAT.x, true).is_none());
             assert!(magnet(at, at, CHAT.x, true).is_none());
+        }
+    }
+
+    #[test]
+    fn a_neighbour_only_catches_what_is_pushed_towards_it() {
+        let at = vec2(650.0, 380.0);
+        for sign in [-1.0, 1.0] {
+            let start = beside(at + vec2(sign * 500.0, 0.0), at, CHAT.x);
+            assert_eq!(start, at + vec2(sign * (CHAT.x + 12.0), 0.0));
+            let moved = |by: f32| start + vec2(sign * by, 6.0);
+            assert!([0.0, 20.0, 31.0, -7.0].iter().all(|by| !pushed(moved(*by), start, at)));
+            assert!(pushed(moved(-10.0), start, at) && magnet(moved(-10.0), at, CHAT.x, false).is_some());
         }
     }
 

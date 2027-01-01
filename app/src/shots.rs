@@ -1837,7 +1837,14 @@ fn side(s: &mut Shots<Pools>) -> Result<(), String> {
     // One is dragged onto the other, which makes room.
     if !small {
         let from = s.find("Dad").ok_or("no Dad")?.center();
-        s.hold(from, from + vec2(-15.0, 14.0));
+        let other = s.find("Maya").ok_or("no Maya")?.center();
+        let away = vec2((from.x - other.x).signum(), 0.0);
+        s.hold(from, from + away * 20.0);
+        expect(s.app().side.joined.is_empty(), "pulling a chat away does not join it")?;
+        s.let_go();
+        s.rest();
+        let from = s.find("Dad").ok_or("no Dad")?.center();
+        s.hold(from, from - away * 24.0);
         s.let_go();
         s.rest();
         expect(!s.app().side.joined.is_empty(), "nearby chats snap together")?;
@@ -1846,6 +1853,11 @@ fn side(s: &mut Shots<Pools>) -> Result<(), String> {
         s.hold(from, from - vec2(60.0, 0.0));
         expect(!s.app().side.joined.is_empty(), "the glass stretches")?;
         s.save("stretched glass")?;
+        s.let_go();
+        s.rest();
+        let back = s.find("Dad").ok_or("no Dad")?.center();
+        expect((back - from).length() < 2.0, "stretched glass pulls the chat back")?;
+        s.hold(from, from - vec2(60.0, 0.0));
         s.step(&[Event::PointerMoved(from - vec2(112.0, 0.0))]);
         s.let_go();
         s.rest();
