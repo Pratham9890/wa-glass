@@ -6,7 +6,7 @@
 
 An unofficial Windows client for WhatsApp. Keep conversations beside your work, pull two chats together, or tuck everything into the edge of the screen.
 
-[**Download portable**](https://github.com/Pratham9890/wa-glass/releases/download/v1.0.0/WA-Glass-1.0.0-portable-windows-x64.zip) · [**Install for Windows**](https://github.com/Pratham9890/wa-glass/releases/download/v1.0.0/WA-Glass-1.0.0-Setup-x64.exe) · [**Watch the demo with sound**](https://github.com/Pratham9890/wa-glass/releases/download/v1.0.0/WA-Glass-demo.mp4)
+[**Download portable**](https://github.com/Pratham9890/wa-glass/releases/download/v1.0.0/WA-Glass-1.0.0-portable-windows-x64.zip) · [**Install for Windows**](https://github.com/Pratham9890/wa-glass/releases/download/v1.0.0/WA-Glass-1.0.0-Setup-x64.exe)
 
 ![Maya’s conversation open among contact bubbles in the main window](docs/media/chat.png)
 
@@ -64,7 +64,7 @@ One-to-one video calls adapt to the connection. Enable HD for up to 720p the nex
 
 </details>
 
-All screenshots and the video use sample accounts. The video pairs captured app screens with the bundled effects. It does not measure playback latency.
+All screenshots use sample accounts.
 
 ## Get started
 
