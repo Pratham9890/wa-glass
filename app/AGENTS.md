@@ -44,11 +44,14 @@ rust-glass, no web page. Notes for whoever works on it next, human or AI.
   files too, and it does not start if it can't write there. The folder may move: paths in the database are set right by
   `Store::settle`, so every new column with a path has to go in there. `portable.ps1` makes the ZIP and
   `portable-check.ps1` tries it, both used by `.github/workflows/portable.yml`.
+- `src/quality.rs`: how good your picture in a call is: when one is due, bits and size, what was measured. Only arithmetic. `link/talk.rs`
+  tells it what the others report, `gear.rs` codes like that. Calls of several people are never adapted.
 - `src/notify.rs`: which messages Windows tells about.
 - `src/shots.rs`: uses the app by script and saves pictures. Change it together with the app.
 - `kit/`: the window, live desktop, cards, viewer, motion, jobs, saving, and `ogg`, `sound`, `film`, `live` for voice
   messages, speakers and microphones, videos, camera and H.264. `kit/RECIPES.md` has pieces to copy.
 - `vendor/rust-glass/`: the library, changed for this kit. Never replace it by the one from crates.io.
+- `installer/`: the installer for one user, how it is packed and tested. See `docs/installer.md`.
 - `docs/`: `kit.md` (all functions), `library.md` (widgets), `layout.md`, `animation.md`, `glass.md`, `testing.md`,
   `troubleshooting.md`, `setup.md`.
 

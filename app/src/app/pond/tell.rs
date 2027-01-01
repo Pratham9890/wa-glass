@@ -40,6 +40,7 @@ fn floats(r: &Rules, n: usize) -> bool {
 
 pub struct Tell {
     pub(super) effects: bool,
+    effects_page: usize,
     beads: [Bead; 6],
     wave: [f32; POINTS],
     speed: [f32; POINTS],
@@ -56,7 +57,7 @@ impl Default for Tell {
             (b.y, b.r) = (Glide::new(LINE - 90.0, 0.7, 0.62), Glide::new(0.0, 0.4, 0.62));
             b
         });
-        Self { effects: false, beads, wave: [0.0; POINTS], speed: [0.0; POINTS], falls: [0.0; 6], starts: None }
+        Self { effects: false, effects_page: 0, beads, wave: [0.0; POINTS], speed: [0.0; POINTS], falls: [0.0; 6], starts: None }
     }
 }
 
@@ -64,6 +65,7 @@ impl Tell {
     /// They fall into the water from above.
     pub fn come(&mut self, rules: &Rules) {
         self.effects = false;
+        self.effects_page = 0;
         for (n, b) in self.beads.iter_mut().enumerate() {
             b.put(vec2(home(n), LINE - 90.0));
             b.r.set(0.0);
@@ -258,6 +260,7 @@ impl Pools {
         use super::super::sounds::CUES;
         if b.chip_at("Done", b.at(595.0, 46.0), 1.0, None).0 {
             pond.tell.effects = false;
+            pond.tell.effects_page = 0;
             pond.say.clear();
             return;
         }
@@ -276,23 +279,35 @@ impl Pools {
             glass_kit::capture::automatic_game_mode(!shell.testing && !auto);
         }
         pond.say = if !self.teller.rules.sound {
-            "Alerts and previews are muted. Call audio and media still play."
+            "Alerts and previews are muted."
         } else if sounds.gaming() {
-            "Gaming mode silences interactions. Notifications and previews still play."
+            "Gaming mode keeps notifications audible."
         } else if shell.settings.read("auto gaming").unwrap_or(true) {
-            "Auto silences interactions and slows background capture during fullscreen apps."
+            "Auto quiets effects during fullscreen apps."
         } else {
-            "Gaming mode silences interactions without muting notifications."
+            "Gaming mode quiets interaction sounds."
         }.into();
-        for (i, (cue, name, _)) in CUES.into_iter().enumerate() {
-            let y = 104.0 + i as f32 * 37.0;
+        // Keep the original seven together. Subsequent pages have six effects each.
+        let pages = 1 + (CUES.len() - 7).div_ceil(6);
+        let page = &mut pond.tell.effects_page;
+        if b.chip_at("Previous", b.at(414.0, 77.0), 0.0, None).0 {
+            *page = (*page + pages - 1) % pages;
+        }
+        if b.chip_at("Next", b.at(636.0, 77.0), 1.0, None).0 {
+            *page = (*page + 1) % pages;
+        }
+        b.words(&format!("{} / {pages}", *page + 1), b.at(514.0, 77.0), b.size(12.5), Weight::Medium, MILK, 0.0);
+        let start = if *page == 0 { 0 } else { 7 + (*page - 1) * 6 };
+        let count = if *page == 0 { 7 } else { 6 };
+        for (i, (cue, name, _)) in CUES.iter().copied().skip(start).take(count).enumerate() {
+            let y = 110.0 + i as f32 * 36.0;
             let mut level = sounds.level(cue);
             if b.chip(name, 68.0, y, 0.0, level.on) {
                 level.on = !level.on;
                 sounds.adjust(shell, cue, level);
             }
             let id = Id::new(("effect volume", name));
-            let (a, z) = (b.at(210.0, y), b.at(532.0, y));
+            let (a, z) = (b.at(238.0, y), b.at(532.0, y));
             let r = Rect::from_center_size((a + z) * 0.5, vec2(z.x - a.x + 20.0, b.px(30.0)));
             let mut save = false;
             if b.live {

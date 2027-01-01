@@ -1,0 +1,102 @@
+name: Windows installer
+
+on:
+  push:
+    branches:
+      - main
+      - t3/windows-per-user-installer-ci
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: installer-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: app
+    env:
+      INNO_URL: https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe
+      INNO_SHA256: a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Set up stable Rust
+        run: rustup update stable --no-self-update
+
+      - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
+        with:
+          workspaces: app
+
+      - name: Set up Inno Setup
+        run: |
+          $file = "$env:RUNNER_TEMP\innosetup.exe"
+          Invoke-WebRequest $env:INNO_URL -OutFile $file
+          if ((Get-FileHash $file -Algorithm SHA256).Hash -ne $env:INNO_SHA256) { throw 'Inno Setup is not the file that was expected.' }
+          $p = Start-Process $file '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', "/DIR=`"$env:RUNNER_TEMP\inno`"" -Wait -PassThru
+          if ($p.ExitCode) { throw "Inno Setup ended with $($p.ExitCode)" }
+
+      - name: Build the Windows executable
+        run: cargo +stable build --locked --release --bin wa-glass
+
+      - name: Make the installer, and an older one to upgrade from
+        run: |
+          installer\package.ps1 -Compiler "$env:RUNNER_TEMP\inno\ISCC.exe" -Out "$env:RUNNER_TEMP\installer"
+          installer\package.ps1 -Compiler "$env:RUNNER_TEMP\inno\ISCC.exe" -Out "$env:RUNNER_TEMP\older" -Older
+
+      - name: Install, upgrade, run and uninstall
+        timeout-minutes: 15
+        run: |
+          $new = (Get-Item "$env:RUNNER_TEMP\installer\*-Setup-x64.exe").FullName
+          $old = (Get-Item "$env:RUNNER_TEMP\older\*-Setup-x64.exe").FullName
+          installer\test.ps1 -New $new -Old $old -Exe target\release\wa-glass.exe -Start
+
+      - name: The same as a user who is no administrator
+        timeout-minutes: 15
+        run: |
+          # A folder both users can read, and an account that exists only on this runner.
+          $there = 'C:\Users\Public\wa-glass-test'
+          $null = New-Item -ItemType Directory $there
+          Copy-Item "$env:RUNNER_TEMP\installer\*", "$env:RUNNER_TEMP\older\*-Setup-x64.exe", target\release\wa-glass.exe, installer\test.ps1 $there
+          $new = (Get-Item "$env:RUNNER_TEMP\installer\*-Setup-x64.exe").Name
+          $password = ConvertTo-SecureString "Aa1!$([guid]::NewGuid())" -AsPlainText -Force
+          $null = New-LocalUser visitor -Password $password
+          Add-LocalGroupMember -Group Users -Member visitor
+          # Leave Environment untouched so Windows builds it for visitor at logon,
+          # before PowerShell or the shell can cache runneradmin's known folders.
+          $info = [Diagnostics.ProcessStartInfo]::new((Get-Command pwsh).Source)
+          $info.UseShellExecute = $false
+          $info.UserName = 'visitor'
+          $info.Domain = $env:COMPUTERNAME
+          $info.Password = $password
+          $info.LoadUserProfile = $true
+          $info.WorkingDirectory = $there
+          $info.Arguments = "-NoProfile -ExecutionPolicy Bypass -File $there\test.ps1 -New $there\$new -Old $there\WA-Glass-0.9.0-Setup-x64.exe -Exe $there\wa-glass.exe -Standard"
+          $info.RedirectStandardOutput = $true
+          $info.RedirectStandardError = $true
+          $p = [Diagnostics.Process]::Start($info)
+          $stdout = $p.StandardOutput.ReadToEndAsync()
+          $stderr = $p.StandardError.ReadToEndAsync()
+          $ended = $p.WaitForExit(600000)
+          if (-not $ended) { $p.Kill($true) }
+          $stdout.GetAwaiter().GetResult()
+          $stderr.GetAwaiter().GetResult()
+          if (-not $ended) { throw 'It did not end.' }
+          if ($p.ExitCode) { throw "It ended with $($p.ExitCode)" }
+
+      - name: Upload the tested installer and its checksum
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: WA-Glass-Installer-x64
+          path: ${{ runner.temp }}/installer/*
+          if-no-files-found: error
+          retention-days: 14

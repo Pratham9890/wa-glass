@@ -319,6 +319,7 @@ enum Act {
 
 impl GlassApp for Pools {
     const NAME: &'static str = "WA Glass";
+    const VERSION: &'static str = env!("CARGO_PKG_VERSION");
     const OWN_SETTINGS: bool = true;
 
     fn new(ctx: &mut Context, shell: &mut Shell) -> Self {
@@ -438,7 +439,7 @@ impl GlassApp for Pools {
             side: side::Side::new(shell),
             blocked: HashSet::new(),
             trash: Vec::new(),
-            line: call::OnCall::new(ctx, if shell.settings.get("call notch").is_some_and(|s| s == "click") { call::Notch::Click } else { call::Notch::Point }),
+            line: call::OnCall::new(ctx, if shell.settings.get("call notch").is_some_and(|s| s == "click") { call::Notch::Click } else { call::Notch::Point }, shell.settings.read("call hd").unwrap_or(false), shell.settings.read("call details").unwrap_or(false)),
             calls_at: HashMap::new(),
             calls_now: None,
             board: Default::default(),
@@ -479,6 +480,11 @@ impl GlassApp for Pools {
     }
 
     fn frame(&mut self, ctx: &mut Context, shell: &mut Shell) {
+        use sounds::Cue;
+        if ctx.input.pressed { self.teller.sounds.warm(); }
+        let menus = |a: &Pools| a.menu.is_some() || a.options.is_some() || a.make.menu.is_some() || a.emoji.panel.on;
+        let pages = |a: &Pools| a.pond.on || a.board.on || a.sheets.left.on() || a.sheets.right.on();
+        let (menu, page, photo, strip) = (menus(self), pages(self), self.photo, self.side.open);
         shell.pace = if self.slow { 0.2 } else { 1.0 };
         if self.starred.2 == u64::MAX {
             self.starred.2 = ctx.frame;
@@ -548,6 +554,14 @@ impl GlassApp for Pools {
         self.calling(ctx, shell);
         self.ringing(ctx, shell);
         self.escape(ctx, shell);
+        let cue = if strip != self.side.open {
+            if strip { Cue::SidebarCollapse } else { Cue::SidebarExpand }
+        } else if menu != menus(self) {
+            if menu { Cue::MenuClose } else { Cue::MenuOpen }
+        } else if photo != self.photo || page != pages(self) {
+            if photo.is_some() && self.photo.is_none() || page && !pages(self) { Cue::Dismiss } else { Cue::PageTurn }
+        } else { return };
+        self.teller.sounds.play(cue);
     }
 
     fn may_close(&mut self, _ctx: &mut Context, shell: &mut Shell) -> bool {
@@ -1155,7 +1169,8 @@ impl Pools {
             && d.who == k
         {
             if let Some(p) = r.pointer.filter(|p| r.held && (*p - d.from).length() > 7.0) {
-                d.moved |= p != d.from;
+                if !d.moved { self.teller.sounds.play(sounds::Cue::Lift); }
+                d.moved = true;
             }
             let held = d.clone();
             if !r.released && let Some(p) = r.pointer {
@@ -1163,6 +1178,7 @@ impl Pools {
             }
             if r.released {
                 let moved = held.moved;
+                if moved { self.teller.sounds.play(sounds::Cue::Drop); }
                 let far = r.pointer.map_or(0.0, |p| (p - held.from).length());
                 let low = r.pointer.is_some_and(|p| p.y > shell.body.max.y - 96.0);
                 self.drag = None;

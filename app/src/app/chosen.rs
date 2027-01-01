@@ -68,6 +68,7 @@ impl Pools {
         self.choice.asks = false;
         if let Some(n) = self.choice.ids.iter().position(|i| i == id) {
             self.choice.ids.remove(n);
+            self.teller.sounds.play(crate::app::sounds::Cue::Deselect);
             if self.choice.ids.is_empty() {
                 self.choice_off(k);
             }
@@ -75,6 +76,7 @@ impl Pools {
             shell.say(format!("No more than {MOST} at once"));
         } else {
             self.choice.ids.push(id.into());
+            self.teller.sounds.play(crate::app::sounds::Cue::Select);
         }
     }
 

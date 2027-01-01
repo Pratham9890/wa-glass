@@ -327,6 +327,7 @@ struct Touch {
 
 /// What the pools draw on.
 struct Board<'a> {
+    sounds: super::sounds::Sounds,
     ctx: &'a mut Context,
     layer: usize,
     map: Map,
@@ -483,6 +484,14 @@ impl Board<'_> {
             let plate = Color::white(if on.is_some() { 0.10 * over } else { 0.13 + 0.10 * over });
             self.paint().fill(r.expand2(vec2(if on.is_some() { 7.0 } else { 12.0 }, 1.0)), Corner::Capsule, plate);
             hit = q.clicked;
+            if hit {
+                use super::sounds::Cue;
+                self.sounds.play(match on {
+                    Some(false) => Cue::SwitchOn,
+                    Some(true) => Cue::SwitchOff,
+                    None => Cue::Tap,
+                });
+            }
         }
         if let Some(on) = on {
             let t = self.ctx.animate_bool(id.with("on"), on, Tuning::new(0.34, 0.62)).max(0.0);
@@ -635,6 +644,7 @@ impl Pools {
             self.pond.map = None;
             return;
         }
+        self.teller.sounds.play(super::sounds::Cue::PageTurn);
         self.side.choosing_key = false;
         self.sheets.wrong.clear();
         self.sheets.taken.clear();
@@ -735,7 +745,7 @@ impl Pools {
             let mut grab = pond.grab.take();
             // Nothing below the pool is clicked through it.
             ctx.interact(Id::new("pond pool"), pool, Rect::EVERYTHING, layer, Sense::Drag);
-            let mut b = Board { ctx, layer, map, clip, seen, live: open && pond.on && seen > 0.5, grab: &mut grab, key: "" };
+            let mut b = Board { sounds: self.teller.sounds.clone(), ctx, layer, map, clip, seen, live: open && pond.on && seen > 0.5, grab: &mut grab, key: "" };
             let title = b.size(20.0);
             let head = match page {
                 Place::Keep => self.keep_title(&pond),
@@ -860,7 +870,7 @@ impl Pools {
         let (mut go, page, on) = (None, pond.page, pond.on);
         let kept = pond.keep.laid.1.clone();
         let mut grab = pond.grab.take();
-        let mut b = Board { ctx, layer, map, clip: Rect::EVERYTHING, seen: 1.0, live: on, grab: &mut grab, key: "" };
+        let mut b = Board { sounds: self.teller.sounds.clone(), ctx, layer, map, clip: Rect::EVERYTHING, seen: 1.0, live: on, grab: &mut grab, key: "" };
         for (p, d) in ALL.into_iter().zip(&mut pond.drops) {
             let r = d.r.now();
             if r < 3.0 || page == Some(p) {
