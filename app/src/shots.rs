@@ -6,6 +6,12 @@ use glass_kit::prelude::*;
 use crate::app::{Pools, people};
 use crate::model::{Kind, Login, Message, Reaction, Status};
 
+/// Where the sample pictures are. On another PC than the one it was built on,
+/// SHOTS_ROOT says it.
+fn sources() -> std::path::PathBuf {
+    std::env::var_os("SHOTS_ROOT").map_or_else(|| env!("CARGO_MANIFEST_DIR").into(), Into::into)
+}
+
 fn expect(ok: bool, what: &str) -> Result<(), String> {
     if ok { Ok(()) } else { Err(what.into()) }
 }
@@ -71,7 +77,7 @@ fn second(s: &mut Shots<Pools>) -> Result<(), String> {
     expect(s.app().chats[0].messages.last().is_some_and(|m| m.starred), "it is back with its star")?;
 
     // Photos and files on their way out.
-    let there = |name: &str| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(name);
+    let there = |name: &str| sources().join(name);
     let photo = there("art/demo/scene2.png");
     s.with(|a, ctx, shell| a.pack(ctx, shell, &photo));
     s.film_with("a photo to send", 12, 2)?;
@@ -242,7 +248,7 @@ fn third(s: &mut Shots<Pools>) -> Result<(), String> {
     expect(s.app().chats[1].messages.last().is_some_and(|m| m.expires < 0), "it is kept")?;
 
     // Several photos are one album.
-    let there = |name: &str| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(name);
+    let there = |name: &str| sources().join(name);
     for name in ["art/demo/scene1.png", "art/demo/scene2.png", "art/demo/scene3.png"] {
         let photo = there(name);
         s.with(|a, ctx, shell| a.pack(ctx, shell, &photo));
@@ -1170,7 +1176,7 @@ fn eighth(s: &mut Shots<Pools>) -> Result<(), String> {
     use crate::model::Kind;
     s.press_on("Maya")?;
     s.rest();
-    let photo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("art/demo/scene2.png");
+    let photo = sources().join("art/demo/scene2.png");
     s.with(|a, ctx, shell| a.pack(ctx, shell, &photo));
     s.wait(0.6);
     s.rest();
@@ -1236,7 +1242,7 @@ fn eighth(s: &mut Shots<Pools>) -> Result<(), String> {
     s.press_on("Lilac")?;
     s.rest();
     s.save("lilac words")?;
-    let wall = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("art/demo/scene1.png");
+    let wall = sources().join("art/demo/scene1.png");
     s.with(|a, _, sh| a.wall_chosen(sh, &id, wall.clone()));
     s.wait(1.0);
     s.rest();
@@ -1536,7 +1542,7 @@ fn tenth(s: &mut Shots<Pools>) -> Result<(), String> {
     s.rest();
 
     // A photo in HD, and back.
-    let photo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("art/demo/scene2.png");
+    let photo = sources().join("art/demo/scene2.png");
     s.with(|a, ctx, shell| a.pack(ctx, shell, &photo));
     s.wait(1.0);
     s.save("a photo in the usual size")?;
@@ -1553,7 +1559,7 @@ fn tenth(s: &mut Shots<Pools>) -> Result<(), String> {
     s.with(|a, ctx, _| {
         let time = crate::app::talk::now();
         let one = |id: &str, own: bool, kind: Kind, detail: &str| Message { id: id.into(), chat: "Sunday climbers".into(), sender: if own { people::ME.into() } else { "Ines".into() }, own, kind, detail: detail.into(), media: Some(Media { size: 25_000_000, width: 640, height: 400, ..Default::default() }), time, ..Default::default() };
-        let photo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("art/demo/scene1.png");
+        let photo = sources().join("art/demo/scene1.png");
         for mut m in [one("way 1", false, Kind::File, "Hut and routes.pdf"), one("way 2", true, Kind::File, "Rope list.zip"), one("way 3", true, Kind::Photo, "")] {
             if let Some(f) = m.media.as_mut().filter(|_| m.kind == Kind::Photo) {
                 f.file = Some(photo.clone());
