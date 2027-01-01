@@ -10,10 +10,26 @@ param(
     [switch] $Standard
 )
 $ErrorActionPreference = 'Stop'
+# Start-Process -Credential loads the visitor's registry hive but can leave
+# the runner's environment in place. Resolve the profile from the process token.
+if ($Standard) {
+    $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $key = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$sid"
+    $root = Get-ItemPropertyValue -LiteralPath $key -Name ProfileImagePath
+    if (-not $root -or -not (Test-Path -LiteralPath $root -PathType Container)) {
+        throw "Missing Windows profile for $sid."
+    }
+    $env:USERPROFILE = $root
+    $env:LOCALAPPDATA = Join-Path $root 'AppData\Local'
+    $env:APPDATA = Join-Path $root 'AppData\Roaming'
+}
 # A new account started without Explorer may not have its shell folders yet.
 function Get-ProfileFolder([Environment+SpecialFolder] $Name) {
     $path = [Environment]::GetFolderPath($Name, [Environment+SpecialFolderOption]::Create)
     if (-not $path) { throw "Windows could not initialize $Name for $([Environment]::UserName)." }
+    if ($Standard -and -not $path.StartsWith("$root\", [StringComparison]::OrdinalIgnoreCase)) {
+        throw "$Name resolved outside the standard user's profile: $path"
+    }
     return $path
 }
 $local = Get-ProfileFolder LocalApplicationData
