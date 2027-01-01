@@ -4,7 +4,6 @@
 use super::*;
 use crate::app::call::Notch;
 use crate::app::form;
-use crate::app::list::What;
 use crate::app::lock::{AFTER, How};
 use crate::app::sheets::Page;
 use crate::app::{media, parcel};
@@ -86,11 +85,6 @@ impl Pools {
             pond.say = if self.sheets.wrong.is_empty() { "Saved".into() } else { String::new() };
         }
 
-        let at = b.at(74.0, 331.0);
-        if b.chip_at("Starred messages", at, 0.0, None).0 {
-            let home = Rect::from_center_size(at, Vec2::splat(40.0));
-            self.list_later = Some((What::Starred, home));
-        }
         let r = Rect { min: b.at(430.0, 317.0), max: b.at(652.0, 344.0) };
         if b.ctx.input.pointer.is_some_and(|p| r.contains(p)) && b.live {
             pond.say = "Logged out. Messages are deleted from this PC, your phone keeps them.".into();

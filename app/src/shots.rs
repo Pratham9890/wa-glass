@@ -987,6 +987,7 @@ fn thirteenth(s: &mut Shots<Pools>) -> Result<(), String> {
     s.rest();
     expect(s.app().pond.on && s.app().pond.page.is_none(), "one step back")?;
     s.press_on("Your profile")?;
+    expect(s.find("Starred messages").is_none(), "stars are in the search, not in the profile")?;
     s.rest();
     s.save("your profile")?;
     s.press_on("Hold to log out of this PC")?;

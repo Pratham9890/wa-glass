@@ -206,9 +206,8 @@ pub struct Pools {
     pub lock: lock::Lock,
     /// The settings.
     pub pond: pond::Pond,
-    /// Opened, listed or locked after everything else was drawn.
+    /// Opened or locked after everything else was drawn.
     pond_later: Option<pond::Place>,
-    list_later: Option<(list::What, Rect)>,
     lock_later: bool,
     /// Waits for a moment, so it can be undone.
     held: Option<about::Held>,
@@ -432,7 +431,6 @@ impl GlassApp for Pools {
             lock: lock::Lock::new(shell, made_up),
             pond: Default::default(),
             pond_later: None,
-            list_later: None,
             lock_later: false,
             held: None,
             page_later: None,
@@ -942,10 +940,6 @@ impl Pools {
         }
         if let Some(p) = self.pond_later.take() {
             self.pond_open(Some(p));
-        }
-        if let Some((what, home)) = self.list_later.take() {
-            self.pond_close();
-            self.list_open(what, home);
         }
         if std::mem::take(&mut self.lock_later) {
             self.lock_now(ctx, shell);
