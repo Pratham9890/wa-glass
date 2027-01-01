@@ -1219,6 +1219,20 @@ fn ninth(s: &mut Shots<Pools>) -> Result<(), String> {
     s.wait(3.2);
     expect(s.app().line.now.as_ref().is_some_and(|c| c.stage == Stage::Talks), "Maya answers")?;
     s.save("talking to Maya")?;
+    // Carried by hand, all of it stays under the mouse.
+    let was = s.find("Make the call small").ok_or("missing call controls")?.center();
+    let from = was + vec2(-137.0, 118.0);
+    s.point(from.x, from.y);
+    s.step(&[Event::PointerDown]);
+    for n in 1..=6 {
+        s.step(&[Event::PointerMoved(from + vec2(10.0, 0.0) * n as f32)]);
+    }
+    s.step(&[]);
+    let now = s.find("Make the call small").ok_or("missing call controls")?.center();
+    expect((now.x - was.x - 60.0).abs() < 1.5, "the call doesn't trail behind the mouse")?;
+    s.save("the call is carried")?;
+    s.step(&[Event::PointerUp]);
+    s.wait(0.3);
     s.press_on("Mute yourself")?;
     s.wait(0.4);
     s.save("you are muted")?;
@@ -1322,6 +1336,30 @@ fn ninth(s: &mut Shots<Pools>) -> Result<(), String> {
     s.rest();
     expect(s.app().line.now.is_none(), "the call is over")?;
     s.save("after the call")?;
+    // Maya hangs up while both are seen: that is said in words.
+    s.press_on("Video call Maya")?;
+    s.wait(4.0);
+    s.save("before Maya hangs up")?;
+    s.with(|a, ctx, shell| a.call_test(ctx, shell, CallNews::Over(crate::model::How::Talked)));
+    s.film_with("Maya hangs up", 12, 3)?;
+    s.save("Maya ended the call")?;
+    expect(s.find("Maya ended the call").is_some(), "it says who ended it")?;
+    expect(s.find("Hang up").is_none(), "there is nothing left to hang up")?;
+    s.wait(3.5);
+    s.rest();
+    expect(s.app().line.now.is_none(), "the call goes by itself")?;
+    // The same while it is small, and with a broken connection.
+    s.press_on("Call Maya")?;
+    s.wait(4.0);
+    s.press_on("Make the call small")?;
+    s.wait(1.0);
+    s.with(|a, ctx, shell| a.call_test(ctx, shell, CallNews::Over(crate::model::How::Lost)));
+    s.wait(0.8);
+    s.save("the connection was lost")?;
+    expect(s.find("Connection lost").is_some(), "it says that it broke")?;
+    s.wait(3.5);
+    s.rest();
+    expect(s.app().line.now.is_none(), "the small call goes, too")?;
     // Several people without a group, and an address.
     s.press_on("Calls")?;
     s.press_on("New call")?;

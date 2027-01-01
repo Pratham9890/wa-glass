@@ -56,6 +56,11 @@ impl Panel {
     pub fn toward(&mut self, home: Rect) {
         self.home = home;
     }
+    /// It is carried by hand: all of it goes along at once.
+    pub fn carry(&mut self, by: Vec2) {
+        self.shape.center.x.value += by.x;
+        self.shape.center.y.value += by.y;
+    }
     pub fn close(&mut self) {
         self.on = false;
     }

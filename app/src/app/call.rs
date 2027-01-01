@@ -21,7 +21,9 @@ use crate::quality::Numbers;
 /// Nobody calls more people at once.
 pub const MOST: usize = 31;
 /// The end is said for so long.
-const BYE: f64 = 2.2;
+const BYE: f64 = 2.5;
+/// So long the picture takes to go dark when it is over.
+const DUSK: f64 = 0.35;
 /// An emoji floats for so long.
 const FLOATS: f64 = 3.0;
 const RED: Color = Color::hex(0xe0564a);
@@ -75,6 +77,8 @@ pub struct Now {
     /// When this stage began, and when the talking did.
     since: f64,
     talks: Option<f64>,
+    /// How long you talked, in words, once it is over.
+    long: String,
     pub guests: Vec<Guest>,
     pub muted: bool,
     pub camera: bool,
@@ -114,6 +118,8 @@ pub struct OnCall {
     pub hd: bool,
     pub details: bool,
     moved: Vec2,
+    /// Where its middle was while it is carried by hand.
+    held: Option<Vec2>,
     cheers: bool,
     jobs: Jobs<()>,
     /// The sound that runs, and whether somebody calls you.
@@ -124,7 +130,7 @@ pub struct OnCall {
 
 impl OnCall {
     pub fn new(ctx: &Context, notch: Notch, hd: bool, details: bool) -> Self {
-        Self { hd, details, place: None, out: Spring::new(1.0), until: 0.0, asked: false, notch, panel: Panel::default(), now: None, turn: 0, small: false, full: false, t: Spring::new(0.0), moved: Vec2::ZERO, cheers: false, jobs: Jobs::new(ctx), bell: None, wants: None }
+        Self { hd, details, place: None, out: Spring::new(1.0), until: 0.0, asked: false, notch, panel: Panel::default(), now: None, turn: 0, small: false, full: false, t: Spring::new(0.0), moved: Vec2::ZERO, held: None, cheers: false, jobs: Jobs::new(ctx), bell: None, wants: None }
     }
     /// Whether any of it can be seen.
     pub fn there(&self) -> bool {
@@ -147,7 +153,16 @@ impl Now {
             Stage::Rings => "Ringing".into(),
             Stage::Outside => "Waiting for approval".into(),
             Stage::Talks => crate::link::length((time - self.talks.unwrap_or(time)) as u32),
-            Stage::Over(why) => why.clone(),
+            Stage::Over(why) if self.long.is_empty() => why.clone(),
+            Stage::Over(why) => format!("{why}, {}", self.long),
+        }
+    }
+    /// How far it has gone dark since it was over, from 0 to 1. Without a
+    /// word why it just goes.
+    fn dusk(&self, time: f64) -> f32 {
+        match &self.stage {
+            Stage::Over(why) if !why.is_empty() => smoothstep(0.0, 1.0, ((time - self.since) / DUSK) as f32),
+            _ => 0.0,
         }
     }
     /// What was measured, in words. What nobody knows is not made up.
@@ -171,25 +186,44 @@ impl Now {
     }
 }
 
-/// The tiles of `n` people in `area`, as large as they get.
-fn grid(n: usize, area: Rect) -> Vec<Rect> {
+/// The shape of a tile without a picture.
+const TILE: f32 = 1.25;
+
+fn shape_of((_, (w, h)): (ImageId, (u32, u32))) -> f32 {
+    (w as f32 / h.max(1) as f32).clamp(0.2, 5.0)
+}
+
+/// A tile for everybody in `area`, each in the shape of its picture and all
+/// together as large as they get. Those in one row are equally high.
+fn grid(shapes: &[f32], area: Rect) -> Vec<Rect> {
     let gap = 10.0;
-    let size = |c: usize| {
-        let rows = n.div_ceil(c);
-        vec2((area.width() - gap * (c - 1) as f32) / c as f32, (area.height() - gap * (rows - 1) as f32) / rows as f32)
+    let rows = |c: usize| {
+        let count = shapes.len().div_ceil(c);
+        let most = (area.height() - gap * (count - 1) as f32) / count as f32;
+        let high: Vec<f32> = shapes.chunks(c).map(|row| most.min((area.width() - gap * (row.len() - 1) as f32) / row.iter().sum::<f32>())).collect();
+        let worth: f32 = shapes.chunks(c).zip(&high).map(|(row, h)| row.iter().map(|s| (s * h * h).sqrt()).sum::<f32>()).sum();
+        (high, worth)
     };
-    let worth = |c: usize| size(c).x.min(size(c).y * 1.25);
-    let c = (1..=n.max(1)).max_by(|a, b| worth(*a).total_cmp(&worth(*b))).unwrap_or(1);
-    let s = size(c);
-    (0..n)
-        .map(|k| {
-            // The last row stands in the middle.
-            let (x, y) = (k % c, k / c);
-            let count = c.min(n - y * c) as f32;
-            let left = area.center().x - (count * s.x + (count - 1.0) * gap) * 0.5;
-            Rect::from_min_size(vec2(left + x as f32 * (s.x + gap), area.min.y + y as f32 * (s.y + gap)), s)
-        })
-        .collect()
+    let Some(c) = (1..=shapes.len()).max_by(|a, b| rows(*a).1.total_cmp(&rows(*b).1)) else { return Vec::new() };
+    let high = rows(c).0;
+    let mut y = area.center().y - (high.iter().sum::<f32>() + gap * (high.len() - 1) as f32) * 0.5;
+    let mut all = Vec::with_capacity(shapes.len());
+    for (row, h) in shapes.chunks(c).zip(high) {
+        let mut x = area.center().x - (row.iter().sum::<f32>() * h + gap * (row.len() - 1) as f32) * 0.5;
+        for s in row {
+            all.push(Rect::from_min_size(vec2(x, y), vec2(s * h, h)));
+            x += s * h + gap;
+        }
+        y += h + gap;
+    }
+    all
+}
+
+/// Where a tile is on its way to `to`.
+fn glide(ctx: &mut Context, id: Id, to: Rect) -> Rect {
+    let (c, s) = (to.center(), to.size());
+    let mut go = |name: &str, v: f32| ctx.animate(id.with(name), v, Tuning::SMOOTH);
+    Rect::from_center_size(vec2(go("x", c.x), go("y", c.y)), vec2(go("w", s.x).max(1.0), go("h", s.y).max(1.0)))
 }
 
 /// What a click in the call was for.
@@ -210,6 +244,19 @@ enum Act {
 
 /// Dark enough to be read over any picture.
 const DOOR: Color = Color::hex(0x23262e);
+
+/// A picture in `r`, which is on its way to the size `goal` and is filled
+/// meanwhile. Nothing is cut off one that cannot have its own shape there:
+/// what somebody shows on their screen has words up to its edges.
+fn whole(p: &mut Painter, r: Rect, goal: Vec2, corner: f32, i: ImageId, shape: f32) {
+    let odd = (shape / (goal.x / goal.y.max(1.0)) - 1.0).abs() > 0.03;
+    if odd {
+        p.fill(r, corner, Color::black(0.5));
+        p.image(contain(shape, r), corner.min(12.0), i, rect(0.0, 0.0, 1.0, 1.0), Color::WHITE);
+    } else {
+        p.image(r, corner, i, cover(shape, r), Color::WHITE);
+    }
+}
 
 impl Pools {
     // ----- how it begins and ends -----
@@ -283,6 +330,7 @@ impl Pools {
             stage: Stage::Dials,
             since: ctx.time,
             talks: None,
+            long: String::new(),
             guests,
             muted: false,
             camera: video,
@@ -403,9 +451,15 @@ impl Pools {
             CallNews::Numbers(n) => c.numbers = Some(n),
             CallNews::Door { who, lead, shut } => (c.waiting, c.lead, c.shut) = (who, lead, shut),
             CallNews::Over(how) => {
-                let long = c.says(time);
+                // Said before the stage changes, it is the time you talked.
+                if matches!(how, How::Talked | How::Lost) && c.talks.is_some() {
+                    c.long = c.says(time);
+                }
+                let (who, alone) = (c.who.clone(), !c.group && !c.who.is_empty());
                 let words = match how {
-                    How::Talked => format!("Call ended, {long}"),
+                    How::Talked if alone => format!("{} ended the call", self.call_face(&who).3),
+                    How::Talked => "Call ended".into(),
+                    How::Lost => "Connection lost".into(),
                     How::You => String::new(),
                     How::Refused => "Declined".into(),
                     How::Busy => "On another call".into(),
@@ -576,6 +630,8 @@ impl Pools {
         if over && ctx.time - c.since >= BYE {
             self.line.panel.close();
             self.line.small = false;
+        } else if over && ctx.time - c.since < DUSK {
+            ctx.request_repaint();
         } else if c.breath[0].max(c.breath[1]) > 0.02 {
             ctx.request_repaint();
         } else {
@@ -677,14 +733,15 @@ impl Pools {
         if !shell.side() && (alone.is_some() || c.group || self.line.full) {
             room.min.y += TOP - 12.0;
         }
-        let size = if self.line.full {
+        let size = if let Some(film) = alone {
+            // Also where it fills the window it has the shape of the picture.
+            let most = if self.line.full { room.size() - Vec2::splat(24.0) } else { vec2((room.width() - 40.0).min(980.0), (room.height() - padding).min(680.0)) };
+            let s = contain(shape_of(film), Rect::from_min_size(Vec2::ZERO, most)).size();
+            vec2(s.x.max(290.0), s.y.max(most.y.min(280.0)))
+        } else if self.line.full {
             room.size() - Vec2::splat(24.0)
-        } else if let Some((_, (w, h))) = alone {
-            let most = Rect::from_min_size(Vec2::ZERO, vec2((room.width() - 40.0).min(820.0), (room.height() - padding).min(600.0)));
-            let s = contain(w as f32 / h.max(1) as f32, most).size();
-            vec2(s.x.max(330.0), s.y.max(300.0))
         } else if c.group && (films > 0 || c.me.is_some() || c.guests.len() > 2) {
-            vec2((room.width() - 40.0).min(600.0), (room.height() - padding).min(500.0))
+            if films > 0 { vec2((room.width() - 40.0).min(860.0), (room.height() - padding).min(600.0)) } else { vec2((room.width() - 40.0).min(600.0), (room.height() - padding).min(500.0)) }
         } else {
             vec2(if c.group { 400.0 } else { 330.0 }, 420.0f32.min(room.height() - 30.0))
         };
@@ -695,23 +752,29 @@ impl Pools {
         let target = Rect::from_center_size(at, size);
 
         let mut panel = std::mem::take(&mut self.line.panel);
-        let mut drag = Vec2::ZERO;
+        // Under your hand nothing trails behind, neither glass nor picture.
+        if let Some(from) = self.line.held.take().filter(|_| !self.line.full) {
+            panel.carry(at - from);
+        }
+        let (mut drag, mut held) = (Vec2::ZERO, false);
         let there = panel.show(ctx, shell, "call", target, true, |ui, _| {
             let Some(c) = &self.line.now else { return };
             let all = ui.max_rect.expand(22.0);
             let grip = ui.interact(Id::new("call grip"), all, Sense::Drag);
-            drag = grip.delta;
+            (drag, held) = (grip.delta, grip.held);
             let (_, _, _, name) = self.call_face(&c.who);
             let name = if c.who.is_empty() { c.name.clone() } else { name };
             let over = matches!(c.stage, Stage::Over(_));
+            let dusk = c.dusk(time);
             let foot = all.max.y - 48.0;
             let numbers = if self.line.details && !over && (films > 0 || c.me.is_some()) { c.details() } else { Vec::new() };
             if let Some(film) = alone {
-                self.call_picture(ui, all, film, if numbers.is_empty() { 84.0 } else { 124.0 });
+                // It fills the glass while that is still on its way.
+                self.call_picture(ui, ui.clip.expand(1.0), all.size(), film, if numbers.is_empty() { 84.0 } else { 124.0 });
             } else if c.group && !c.guests.is_empty() {
                 self.call_tiles(ui, Rect { min: vec2(all.min.x + 16.0, all.min.y + if numbers.is_empty() { 62.0 } else { 96.0 }), max: vec2(all.max.x - 16.0, foot - 44.0) });
             } else {
-                self.call_drop(ui, all, &name);
+                self.call_drop(ui, all, all.min.y + 146.0, &name);
             }
             // The name stands above a picture or many, and below one drop.
             let says = c.says(time);
@@ -721,8 +784,8 @@ impl Pools {
                 let a = fit(ui, &name, &TextStyle::new(15.0).weight(Weight::Semibold), room);
                 let b = fit(ui, &says, &TextStyle::new(12.5), room);
                 let mut p = ui.painter();
-                p.text(all.min + vec2(20.0, 13.0), &a, Color::WHITE);
-                p.text(all.min + vec2(20.0, 33.0), &b, Color::white(0.82));
+                p.text(all.min + vec2(20.0, 13.0), &a, Color::white(1.0 - dusk));
+                p.text(all.min + vec2(20.0, 33.0), &b, Color::white(0.82 * (1.0 - dusk)));
                 // Both directions below it, if somebody wants to know.
                 for (k, line) in numbers.iter().enumerate() {
                     let at = all.min + vec2(20.0, 54.0 + 17.0 * k as f32);
@@ -734,14 +797,14 @@ impl Pools {
                 }
             }
             if let Some(n) = ui.access(Id::new("call says"), Role::Label, all) {
-                n.label(format!("{name}, {says}"));
+                n.label(if c.long.is_empty() { format!("{name}, {says}") } else { says.clone() });
             }
             let (clear, white) = (Color::TRANSPARENT, Color::WHITE);
             let top = all.min.y + 28.0;
-            if tap(ui, Id::new("call small"), vec2(all.max.x - 28.0, top), 36.0, Icon::Shrink, "Make the call small", clear, white) {
+            if !over && tap(ui, Id::new("call small"), vec2(all.max.x - 28.0, top), 36.0, Icon::Shrink, "Make the call small", clear, white) {
                 *act = Act::Small;
             }
-            if above && tap(ui, Id::new("call full"), vec2(all.max.x - 64.0, top), 36.0, Icon::Grow, if self.line.full { "Normal size" } else { "Fill the window" }, clear, white) {
+            if above && !over && tap(ui, Id::new("call full"), vec2(all.max.x - 64.0, top), 36.0, Icon::Grow, if self.line.full { "Normal size" } else { "Fill the window" }, clear, white) {
                 *act = Act::Full;
             }
             // Your own picture, in the corner above the buttons.
@@ -756,12 +819,24 @@ impl Pools {
             if let Some((e, since)) = &c.cheer {
                 floats(ui, e, vec2(all.center().x, foot - 60.0), time - since);
             }
+            // The last picture stands still: it goes out of focus and dark, so
+            // nobody takes it for a call that hangs.
+            if above && dusk > 0.0 {
+                let r = all.shrink(1.0);
+                ui.painter().blur(r, 29.0, 22.0 * dusk);
+                ui.painter().fill(r, 29.0, Color::black(0.5 * dusk));
+                let old = ui.opacity;
+                ui.opacity *= dusk;
+                self.call_drop(ui, all, all.center().y - 38.0, &name);
+                ui.opacity = old;
+            }
             if !over {
                 self.call_door(ui, vec2(all.center().x, foot - 56.0), all.width() - 40.0, act);
                 self.call_buttons(ui, vec2(all.center().x, foot), act);
             }
         });
         self.line.panel = panel;
+        self.line.held = held.then_some(at);
         if drag != Vec2::ZERO && !self.line.full {
             self.line.moved += drag;
             ctx.request_repaint();
@@ -770,18 +845,10 @@ impl Pools {
     }
 
     /// One picture that fills the sheet, darker where words are.
-    fn call_picture(&self, ui: &mut Ui, all: Rect, (i, (w, h)): (ImageId, (u32, u32)), top: f32) {
+    fn call_picture(&self, ui: &mut Ui, all: Rect, goal: Vec2, film: (ImageId, (u32, u32)), top: f32) {
         let r = all.shrink(1.0);
-        let shape = w as f32 / h.max(1) as f32;
         let mut p = ui.painter();
-        // In a sheet of another shape nothing of the picture is cut off.
-        let odd = (shape / (r.width() / r.height()) - 1.0).abs() > 0.25;
-        if odd {
-            p.fill(r, 29.0, Color::black(0.5));
-            p.image(contain(shape, r), 12.0, i, rect(0.0, 0.0, 1.0, 1.0), Color::WHITE);
-        } else {
-            p.image(r, 29.0, i, cover(shape, r), Color::WHITE);
-        }
+        whole(&mut p, r, goal, 29.0, film.0, shape_of(film));
         let up = vec2(0.0, 1.0);
         let (dark, clear) = (Color::black(0.55), Color::black(0.0));
         let m = p.add_mask(r, 29.0, false, Feather::default());
@@ -792,10 +859,10 @@ impl Pools {
     }
 
     /// One drop that breathes with the voice, the name below it.
-    fn call_drop(&self, ui: &mut Ui, all: Rect, name: &str) {
+    fn call_drop(&self, ui: &mut Ui, all: Rect, y: f32, name: &str) {
         let Some(c) = &self.line.now else { return };
         let time = ui.ctx.time;
-        let mid = vec2(all.center().x, all.min.y + 146.0);
+        let mid = vec2(all.center().x, y);
         let faces: Vec<PersonId> = if c.who.is_empty() || c.group { Vec::new() } else { vec![c.who.clone()] };
         let (color, letter, image) = match faces.first() {
             Some(w) => {
@@ -831,8 +898,13 @@ impl Pools {
             p.icon(at, 17.0, Icon::MicOff, Color::WHITE);
         }
         let w = all.width() - 48.0;
+        // After a talk it says who ended it, and below that how long it was.
+        let (name, says) = match &c.stage {
+            Stage::Over(why) if !c.long.is_empty() => (why.as_str(), c.long.clone()),
+            _ if muted && c.stage == Stage::Talks => (name, format!("{}, muted", c.says(time))),
+            _ => (name, c.says(time)),
+        };
         let a = fit(ui, name, &TextStyle::new(21.0).weight(Weight::Semibold), w);
-        let says = if muted && c.stage == Stage::Talks { format!("{}, muted", c.says(time)) } else { c.says(time) };
         let b = ui.layout_text(&says, &TextStyle::new(14.0).wrap(w).align(TextAlign::Center));
         let mut p = ui.painter();
         p.text(vec2(all.center().x - a.size.x * 0.5, mid.y + 82.0), &a, Color::WHITE);
@@ -847,12 +919,13 @@ impl Pools {
         // Those who are there come first.
         let mut order: Vec<usize> = (0..c.guests.len()).collect();
         order.sort_by_key(|k| (!c.guests[*k].here, c.guests[*k].film.is_none()));
-        let tiles = grid((order.len() + own).min(16), area);
+        let shapes: Vec<f32> = order.iter().map(|k| c.guests[*k].film).take(16 - own).chain(c.me.map(Some)).map(|f| f.map_or(TILE, shape_of)).collect();
+        let tiles = grid(&shapes, area);
         for (r, k) in tiles.iter().zip(order) {
             let g = &c.guests[k];
             let id = Id::new(("in call", &g.who));
-            // They glide to their new places.
-            let r = Rect::from_center_size(vec2(ui.ctx.animate(id.with("x"), r.center().x, Tuning::SMOOTH), ui.ctx.animate(id.with("y"), r.center().y, Tuning::SMOOTH)), r.size());
+            // They glide to their new places, and into their new shapes.
+            let r = glide(ui.ctx, id, *r);
             let (color, letter, image, name) = self.call_face(&g.who);
             let seen = ui.ctx.animate_bool(id.with("here"), g.here, Tuning::SMOOTH) * 0.6 + 0.4;
             self.call_tile(ui, r, &name, color, &letter, image, g.film, seen, if g.here { "" } else { "not joined yet" }, g.muted, g.hand);
@@ -861,7 +934,8 @@ impl Pools {
             }
         }
         if let (Some(film), Some(r)) = (c.me, tiles.get(c.guests.len().min(16 - own))) {
-            self.call_tile(ui, *r, "You", MILK, "", None, Some(film), 1.0, "", c.muted, c.hand);
+            let r = glide(ui.ctx, Id::new("you in the call"), *r);
+            self.call_tile(ui, r, "You", MILK, "", None, Some(film), 1.0, "", c.muted, c.hand);
         }
     }
 
@@ -872,6 +946,7 @@ impl Pools {
         let text = if note.is_empty() { name.to_string() } else { format!("{name}, {note}") };
         if let Some((i, (w, h))) = film {
             let mut p = ui.painter();
+            // The tile has the shape of the picture, or is on its way to it.
             p.image(r, 18.0, i, cover(w as f32 / h.max(1) as f32, r), Color::WHITE);
             let m = p.add_mask(r, 18.0, false, Feather::default());
             p.with_mask(m, |p| p.gradient(Rect { min: vec2(r.min.x, r.max.y - 46.0), max: r.max }, 0.0, Color::black(0.0), Color::black(0.55), vec2(0.0, 1.0)));
@@ -1030,7 +1105,8 @@ impl Pools {
         if hit.hovered {
             ui.ctx.cursor = Cursor::Pointer;
         }
-        if hit.clicked {
+        let over = matches!(c.stage, Stage::Over(_));
+        if hit.clicked && !over {
             if ready {
                 *act = Act::Large;
             } else {
@@ -1065,13 +1141,23 @@ impl Pools {
         }
         ui.opacity = smoothstep(0.55, 1.0, t) * ((o - 0.6) * 3.0).clamp(0.0, 1.0);
         ui.enabled = on && ready;
-        let room = SMALL.x - 66.0 - 104.0;
+        // Once it is over there is nothing to press, so the words have room.
+        let room = SMALL.x - 66.0 - if over { 22.0 } else { 104.0 };
+        let (name, says) = match &c.stage {
+            Stage::Over(why) if !c.long.is_empty() => (if hide { "Call ended".into() } else { why.clone() }, c.long.clone()),
+            _ => (name, c.says(ui.ctx.time)),
+        };
         let a = fit(&mut ui, &name, &TextStyle::new(14.5).weight(Weight::Semibold), room);
-        let says = c.says(ui.ctx.time);
         let b = fit(&mut ui, &says, &TextStyle::new(12.5), room);
         let mut p = ui.painter();
         p.text(vec2(f.max.x + 12.0, r.center().y - 18.0), &a, Color::WHITE);
         p.text(vec2(f.max.x + 12.0, r.center().y + 2.0), &b, Color::white(0.78));
+        if over {
+            if let Some(n) = ui.access(id.with("says"), Role::Label, r.intersect(edge)) {
+                n.label(format!("{name}, {says}"));
+            }
+            return;
+        }
         let at = vec2(r.max.x - 31.0, r.center().y);
         if tap(&mut ui, id.with("end"), at, 40.0, Icon::Hang, "Hang up", RED, Color::WHITE) {
             *act = Act::End;
@@ -1321,11 +1407,14 @@ mod tests {
     fn tiles_fill_the_sheet_and_never_overlap() {
         let area = rect(0.0, 0.0, 560.0, 380.0);
         for n in 1..=16 {
-            let all = grid(n, area);
+            // A shared screen, a phone held upright, and faces.
+            let shapes: Vec<f32> = [1.78, 0.5625, TILE].into_iter().cycle().take(n).collect();
+            let all = grid(&shapes, area);
             assert_eq!(all.len(), n);
             for (k, a) in all.iter().enumerate() {
                 assert!(area.expand(0.5).contains(a.min) && area.expand(0.5).contains(a.max), "{n}: {a:?}");
-                assert!(a.width() > 80.0 && a.height() > 80.0, "{n}: {a:?}");
+                assert!(a.width() > 40.0 && a.height() > 70.0, "{n}: {a:?}");
+                assert!((a.width() / a.height() - shapes[k]).abs() < 0.01, "{n}: {a:?}");
                 for b in &all[k + 1..] {
                     assert!(a.max.x <= b.min.x + 0.5 || b.max.x <= a.min.x + 0.5 || a.max.y <= b.min.y + 0.5, "{n}");
                 }
