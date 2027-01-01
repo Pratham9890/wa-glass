@@ -3,6 +3,9 @@
 //! The window hides itself from capture, so what Windows hands over is the
 //! desktop without it. The whole monitor is kept, which lets the window move
 //! without waiting for a new picture. Only the parts that changed are sent on.
+//!
+//! Windows hands over what lies in front of the window as well. That is not
+//! behind the glass, so those parts stay as they were before it came.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -10,13 +13,14 @@ use std::time::Duration;
 
 use rust_glass::context::Waker;
 use windows::Win32::Foundation::{HMODULE, HWND, RECT};
+use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_UNKNOWN;
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
 use windows::Win32::Graphics::Dxgi::*;
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, HMONITOR, MONITORINFO, MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, GetShellWindow, GetWindowLongW, GWL_STYLE, WS_CAPTION, GetWindowRect, GWL_EXSTYLE, IsIconic, IsWindowVisible,
+    GW_HWNDPREV, GetClassNameW, GetForegroundWindow, GetShellWindow, GetWindow, GetWindowLongW, GWL_STYLE, WS_CAPTION, GetWindowRect, GWL_EXSTYLE, IsIconic, IsWindowVisible,
     WS_EX_LAYERED, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
     SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
 };
@@ -83,13 +87,14 @@ impl Capture {
             return me;
         }
         std::thread::spawn(move || {
+            let mut last = Last::default();
             loop {
                 // Keep tracking fullscreen changes even with a frozen background.
                 if obscured(HWND(hwnd as _)) || paused.load(Ordering::Relaxed) {
                     std::thread::sleep(Duration::from_millis(100));
                     continue;
                 }
-                if let Err(e) = session(HWND(hwnd as _), &inbox, &paused, waker.as_ref()) {
+                if let Err(e) = session(HWND(hwnd as _), &inbox, &paused, waker.as_ref(), &mut last) {
                     inbox.lock().unwrap().status = format!("waiting for the desktop: {}", e.message());
                     if let Some(w) = &waker {
                         w.wake();
@@ -204,9 +209,108 @@ fn clipped(r: RECT, limit: RECT) -> Option<RECT> {
     (part.left < part.right && part.top < part.bottom).then_some(part)
 }
 
+/// The shadow of a window reaches about this far, in pixels.
+const SHADOW: i32 = 24;
+
+/// Where other windows lie in front of this one, on the desktop.
+fn in_front(hwnd: HWND) -> Vec<RECT> {
+    let mut all = Vec::new();
+    // SAFETY: Windows validates the handles. A window that is gone meanwhile
+    // only ends the walk or has no place.
+    unsafe {
+        let mut own = RECT::default();
+        if GetWindowRect(hwnd, &mut own).is_err() {
+            return all;
+        }
+        let mut next = GetWindow(hwnd, GW_HWNDPREV);
+        // The order can change on the way, so it does not walk forever.
+        for _ in 0..2_000 {
+            let Ok(w) = next else { break };
+            if w.0.is_null() {
+                break;
+            }
+            next = GetWindow(w, GW_HWNDPREV);
+            if !IsWindowVisible(w).as_bool() || IsIconic(w).as_bool() || GetWindowLongW(w, GWL_EXSTYLE) as u32 & WS_EX_TRANSPARENT.0 != 0 {
+                continue;
+            }
+            let mut cloaked = 0u32;
+            let _ = DwmGetWindowAttribute(w, DWMWA_CLOAKED, &mut cloaked as *mut _ as *mut _, size_of::<u32>() as u32);
+            if cloaked != 0 {
+                continue;
+            }
+            // Without the invisible border that is there to be pulled at.
+            let mut r = RECT::default();
+            if DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut _ as *mut _, size_of::<RECT>() as u32).is_err() && GetWindowRect(w, &mut r).is_err() {
+                continue;
+            }
+            // Overlays of games and recorders lie over everything and are clear.
+            let clear = GetWindowLongW(w, GWL_EXSTYLE) as u32 & WS_EX_LAYERED.0 != 0 && covers(r, own);
+            if r.right - r.left < 2 || r.bottom - r.top < 2 || clear || taskbar(w) {
+                continue;
+            }
+            all.push(RECT { left: r.left - SHADOW, top: r.top - SHADOW, right: r.right + SHADOW, bottom: r.bottom + SHADOW });
+        }
+    }
+    all
+}
+
+/// It is always in front, and part of the desktop.
+fn taskbar(w: HWND) -> bool {
+    let mut name = [0u16; 32];
+    // SAFETY: the buffer lives through the call.
+    let n = unsafe { GetClassNameW(w, &mut name) }.max(0) as usize;
+    matches!(String::from_utf16_lossy(&name[..n]).as_str(), "Shell_TrayWnd" | "Shell_SecondaryTrayWnd")
+}
+
+/// What is left of some parts without the others.
+fn without(parts: Vec<RECT>, holes: &[RECT]) -> Vec<RECT> {
+    holes.iter().fold(parts, |parts, h| {
+        let mut out = Vec::with_capacity(parts.len() + 3);
+        for r in parts {
+            let Some(c) = clipped(r, *h) else {
+                out.push(r);
+                continue;
+            };
+            let around = [
+                RECT { bottom: c.top, ..r },
+                RECT { top: c.bottom, ..r },
+                RECT { top: c.top, bottom: c.bottom, right: c.left, ..r },
+                RECT { top: c.top, bottom: c.bottom, left: c.right, ..r },
+            ];
+            out.extend(around.into_iter().filter(|r| r.left < r.right && r.top < r.bottom));
+        }
+        out
+    })
+}
+
+/// Nobody knows what is behind a window that was there first. The row goes on
+/// from both sides until they meet.
+fn guess(rgba: &mut [u8], w: usize, hole: &RECT) {
+    let (x0, x1) = (hole.left as usize, hole.right as usize);
+    for y in hole.top as usize..hole.bottom as usize {
+        let row = &mut rgba[y * w * 4..(y + 1) * w * 4];
+        let pixel = |row: &[u8], x: usize| [row[x * 4], row[x * 4 + 1], row[x * 4 + 2], row[x * 4 + 3]];
+        let left = x0.checked_sub(1).map(|x| pixel(row, x));
+        let right = (x1 < w).then(|| pixel(row, x1));
+        let (Some(a), Some(b)) = (left.or(right), right.or(left)) else { continue };
+        let mid = (x0 + x1) / 2;
+        for x in x0..x1 {
+            row[x * 4..x * 4 + 4].copy_from_slice(if x < mid { &a } else { &b });
+        }
+    }
+}
+
+/// The last picture of a monitor, for the next time it is looked at.
+#[derive(Default)]
+struct Last {
+    at: (i32, i32),
+    size: (u32, u32),
+    pixels: Vec<u8>,
+}
+
 /// Captures one monitor until the window moves to another, capture is paused
 /// or Windows ends it, for example at a resolution change.
-fn session(hwnd: HWND, inbox: &Mutex<Inbox>, paused: &AtomicBool, waker: Option<&Waker>) -> Result<()> {
+fn session(hwnd: HWND, inbox: &Mutex<Inbox>, paused: &AtomicBool, waker: Option<&Waker>, last: &mut Last) -> Result<()> {
     // SAFETY: COM calls on interfaces owned by this function. The mapped
     // memory is read only between Map and Unmap and within its row pitch.
     unsafe {
@@ -248,7 +352,15 @@ fn session(hwnd: HWND, inbox: &Mutex<Inbox>, paused: &AtomicBool, waker: Option<
 
         // The last picture, to drop changes that are none. Windows reports the
         // area of this window as changed each time it draws.
-        let mut shown = vec![0u8; (w * h * 4) as usize];
+        // It outlives this session, for what is behind other windows.
+        let known = last.at == (area.left, area.top) && last.size == (w, h);
+        if !known {
+            // It only counts once there is a picture.
+            *last = Last { at: (area.left, area.top), size: (0, 0), pixels: vec![0u8; (w * h * 4) as usize] };
+        }
+        let shown = &mut last.pixels;
+        // What was in front at the last picture, and what was left out of it.
+        let (mut before, mut left_out) = (Vec::new(), Vec::new());
         let mut first = true;
         let mut previous = full_rect(w, h);
         let mut wait = Duration::ZERO;
@@ -290,7 +402,13 @@ fn session(hwnd: HWND, inbox: &Mutex<Inbox>, paused: &AtomicBool, waker: Option<
                     right: r.right - area.left, bottom: r.bottom - area.top,
                 })
             };
-            let rects = if first || !covers(previous, limit) {
+            // A window that moves may be drawn at its last place or at its new one.
+            let here = |r: RECT| clipped(RECT { left: r.left - area.left, top: r.top - area.top, right: r.right - area.left, bottom: r.bottom - area.top }, screen);
+            let now: Vec<RECT> = in_front(hwnd).into_iter().filter_map(here).collect();
+            let mut front = now.clone();
+            front.extend(before.iter().filter(|r| !now.contains(r)));
+            before = now;
+            let mut rects = if first || !covers(previous, limit) {
                 vec![limit]
             } else {
                 let mut changes = changed_rects(&dup, &info, w, h);
@@ -302,6 +420,14 @@ fn session(hwnd: HWND, inbox: &Mutex<Inbox>, paused: &AtomicBool, waker: Option<
                 changes
             };
             previous = limit;
+            if !first {
+                // Where one went away the desktop is looked at again.
+                if left_out != front {
+                    rects.extend(left_out.iter().filter_map(|r| clipped(*r, limit)));
+                }
+                rects = without(rects, &front);
+            }
+            left_out = front;
             if let Some(res) = &resource {
                 let tex: ID3D11Texture2D = res.cast()?;
                 for r in &rects {
@@ -338,17 +464,23 @@ fn session(hwnd: HWND, inbox: &Mutex<Inbox>, paused: &AtomicBool, waker: Option<
             let mut full = None;
             let mut patches = Vec::new();
             if first {
-                let mut rgba = vec![0u8; shown.len()];
                 let row = w as usize * 4;
-                for y in 0..h as usize {
-                    let line = &pixels[y * pitch..y * pitch + row];
-                    shown[y * row..(y + 1) * row].copy_from_slice(line);
-                    to_rgba(line, &mut rgba[y * row..(y + 1) * row]);
+                for part in without(vec![screen], if known { &left_out } else { &[] }) {
+                    let (x0, x1) = (part.left as usize * 4, part.right as usize * 4);
+                    for y in part.top as usize..part.bottom as usize {
+                        shown[y * row + x0..y * row + x1].copy_from_slice(&pixels[y * pitch + x0..y * pitch + x1]);
+                    }
                 }
+                if !known {
+                    left_out.iter().for_each(|r| guess(shown, w as usize, r));
+                }
+                last.size = (w, h);
+                let mut rgba = vec![0u8; shown.len()];
+                to_rgba(shown, &mut rgba);
                 full = Some(Full { w, h, at: (area.left, area.top), rgba });
             } else {
                 for r in &rects {
-                    patches.extend(changed_part(pixels, pitch, &mut shown, w as usize, r));
+                    patches.extend(changed_part(pixels, pitch, shown, w as usize, r));
                 }
             }
             context.Unmap(&staging, 0);
@@ -393,6 +525,34 @@ mod tests {
         FULLSCREEN.store(false, Ordering::Relaxed);
         assert!(!gaming());
         automatic_game_mode(false);
+    }
+
+    #[test]
+    fn what_lies_in_front_is_left_out() {
+        let screen = full_rect(100, 80);
+        let size = |all: &[RECT]| all.iter().map(|r| (r.right - r.left) * (r.bottom - r.top)).sum::<i32>();
+        let hole = RECT { left: 20, top: 10, right: 60, bottom: 30 };
+        let rest = without(vec![screen], &[hole]);
+        assert_eq!(size(&rest), 100 * 80 - 40 * 20);
+        assert!(rest.iter().all(|r| clipped(*r, hole).is_none()));
+        // Two that overlap are not counted twice, and one beside changes nothing.
+        let other = RECT { left: 50, top: 20, right: 120, bottom: 40 };
+        let rest = without(vec![screen], &[hole, other]);
+        assert_eq!(size(&rest), 100 * 80 - 40 * 20 - 50 * 20 + 10 * 10);
+        assert!(without(vec![hole], &[screen]).is_empty());
+        assert_eq!(without(vec![hole], &[RECT { left: 60, top: 0, right: 90, bottom: 80 }]), [hole]);
+    }
+
+    #[test]
+    fn behind_an_unknown_window_the_desktop_goes_on() {
+        // One row: red, three hidden, blue.
+        let mut row = [[255, 0, 0, 255], [9; 4], [9; 4], [9; 4], [0, 0, 255, 255]].concat();
+        guess(&mut row, 5, &RECT { left: 1, top: 0, right: 4, bottom: 1 });
+        assert_eq!(row[4..8], [255, 0, 0, 255]);
+        assert_eq!(row[12..16], [0, 0, 255, 255]);
+        // Up to the edge of the screen there is only one side.
+        guess(&mut row, 5, &RECT { left: 3, top: 0, right: 5, bottom: 1 });
+        assert_eq!(row[16..20], row[8..12]);
     }
 
     #[test]
