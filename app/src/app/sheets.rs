@@ -47,12 +47,16 @@ pub enum Page {
     Look(PersonId),
     /// Who is in the call that is on.
     Bring,
+    /// A question before something that is hard to bring back.
+    Sure(super::sure::Sure),
 }
 
 /// What a click on a page does to the page itself.
 pub enum Go {
     To(Page),
     Back,
+    /// Also over the page before.
+    Twice,
     Close,
 }
 
@@ -311,6 +315,7 @@ impl Pools {
             Page::Join => "Join a group",
             Page::Look(_) => "Chat theme",
             Page::Readers(..) => "Message info",
+            Page::Sure(what) => what.title(),
         }
     }
 
@@ -412,9 +417,9 @@ impl Pools {
             }
             match self.sheets.go.take() {
                 Some(Go::To(p)) if s.next.is_none() => (s.next, s.way) = (Some(Go::To(p)), 1.0),
-                Some(Go::Back) if s.pages.len() > 1 => {
+                Some(back @ (Go::Back | Go::Twice)) if s.pages.len() > 1 => {
                     if s.next.is_none() {
-                        (s.next, s.way) = (Some(Go::Back), -1.0);
+                        (s.next, s.way) = (Some(back), -1.0);
                     }
                 }
                 Some(Go::To(_)) | None => {}
@@ -426,8 +431,11 @@ impl Pools {
                         self.page_ready(&p);
                         s.pages.push(p);
                     }
-                    _ => {
+                    back => {
                         s.pages.pop();
+                        if matches!(back, Some(Go::Twice)) && s.pages.len() > 1 {
+                            s.pages.pop();
+                        }
                         if let Some(p) = s.pages.last().cloned() {
                             self.page_ready(&p);
                         }
@@ -466,6 +474,7 @@ impl Pools {
             Page::Add(chat) => self.add_page(ui, chat),
             Page::NewGroup => self.new_group_page(ui, shell),
             Page::Join => self.join_page(ui),
+            Page::Sure(what) => self.sure_page(ui, shell, what),
             Page::Readers(chat, id) => self.readers_page(ui, chat, id),
             Page::Look(chat) => self.colors_page(ui, shell, chat),
         }

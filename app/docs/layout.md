@@ -129,7 +129,8 @@ The desktop below can be white, black or a photo. So:
 ## Behavior people expect
 
 - **Undo instead of a question**: do it at once, `shell.say_undo("Deleted")`, keep the old data, bring it back
-  when `shell.undone()`.
+  when `shell.undone()`. Only what is hard to bring back (leaving a group, deleting a whole chat, reporting,
+  blocking) asks first, and its button has to be held: `sure.rs`.
 - **Everything is saved by itself.** There is no Save button, except in a form that sends something.
 - **It comes back as it was**: tab, view, sorting in `shell.settings`. Window place and glass are done.
 - **Keys**: Escape closes, Delete deletes the selection (with Undo), Ctrl+A, Ctrl+F, Ctrl+N, arrows in a viewer.

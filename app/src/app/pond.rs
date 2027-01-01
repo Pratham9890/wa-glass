@@ -11,7 +11,7 @@ use glass_kit::rust_glass::paint::Feather;
 
 use super::people::{INK, MILK};
 use super::water::DARK;
-use super::{Pools, tap};
+use super::{Pools, hold, tap};
 use crate::model::Ask;
 
 mod keep;
@@ -508,10 +508,8 @@ impl Board<'_> {
     /// when it is full.
     fn held(&mut self, key: &str, r: Rect, text: &str) -> bool {
         let id = Id::new(("pond held", key));
-        // How full it is, and it was full: it has to be let go first.
-        let (mut t, mut over) = self.ctx.get::<(f32, bool)>(id);
-        let (was, mut hover) = (t, false);
-        if self.live {
+        let mut hover = false;
+        let (t, full) = if self.live {
             let q = self.ctx.interact(id, r, Rect::EVERYTHING, self.layer, Sense::Click);
             self.ctx.focusable(id);
             if let Some(n) = self.ctx.access_node(id, Role::Button, r, self.layer) {
@@ -521,52 +519,16 @@ impl Board<'_> {
             if hover {
                 self.ctx.cursor = Cursor::Pointer;
             }
-            // With the keyboard it is pressed several times.
-            let key = self.ctx.shows_focus(id) && (self.ctx.input.key(Key::Enter) || self.ctx.input.key(Key::Space));
-            let push = key || (q.clicked && !q.released);
-            over &= q.held;
-            if push {
-                t += 0.3;
-            } else if q.held && q.hovered && !over {
-                // A frame that took long does not count for more.
-                t += self.ctx.dt.min(0.05) / HOLD;
-            } else {
-                t -= self.ctx.dt / if self.ctx.shows_focus(id) { 4.0 } else { 0.5 };
-            }
+            hold::fill(self.ctx, id, Some(&q))
         } else {
-            t = 0.0;
-        }
-        t = t.clamp(0.0, 1.0);
-        let full = t >= 1.0;
-        if full {
-            (t, over) = (0.0, true);
-        }
-        self.ctx.set(id, (t, over));
-        if t != was || t > 0.0 {
-            self.ctx.request_repaint();
-        }
+            hold::fill(self.ctx, id, None)
+        };
         let lit = self.ctx.animate_bool(id.with("over"), hover, Tuning::SNAP);
         let l = self.ctx.text.layout(text, &TextStyle::new(self.size(13.0)).weight(Weight::Semibold));
-        let focus = self.ctx.shows_focus(id);
-        let (red, time) = (Color::hex(0xff8f80), self.ctx.time as f32);
+        let (focus, time) = (self.ctx.shows_focus(id), self.ctx.time as f32);
+        hold::paint(&mut self.paint(), r, Corner::Capsule, t, lit, time);
         let mut p = self.paint();
-        p.fill(r, Corner::Capsule, red.alpha(0.14 + 0.08 * lit));
-        if t > 0.0 {
-            let mask = p.add_mask(r, Corner::Capsule, false, Feather::default());
-            p.with_mask(mask, |p| {
-                // The front of the water leans and swings a little.
-                let x = lerp(r.min.x - 8.0, r.max.x + 8.0, t);
-                let rows = 12;
-                for n in 0..rows {
-                    let (a, b) = (n as f32 / rows as f32, (n + 1) as f32 / rows as f32);
-                    let by = 5.0 * (a * 4.0 + time * 7.0).sin();
-                    let y = |t: f32| lerp(r.min.y, r.max.y, t).round();
-                    p.fill(Rect { min: vec2(r.min.x, y(a)), max: vec2(x + by, y(b)) }, 0.0, red.alpha(0.62));
-                }
-            });
-        }
-        p.stroke(r, Corner::Capsule, 1.2, red.alpha(0.6));
-        p.text_centered(r, &l, Color::hex(0xffe3de), 1.0);
+        p.text_centered(r, &l, hold::WORDS, 1.0);
         if focus {
             p.stroke(r.expand(3.0), Corner::Capsule, 2.0, Color::WHITE);
         }
@@ -583,9 +545,6 @@ impl Board<'_> {
         f(&mut ui)
     }
 }
-
-/// So many seconds.
-const HOLD: f32 = 1.5;
 
 fn round(at: Vec2, r: f32) -> Rect {
     Rect::from_center_size(at, Vec2::splat(r * 2.0))
