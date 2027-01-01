@@ -16,6 +16,7 @@ The newest version stands first. Its number has to be the one in `Cargo.toml`.
 - Ctrl D also brings the sidebar back to the window, and its buttons are there sooner.
 - Windows in front of WA Glass no longer show in its glass.
 - Only chats that are pushed together snap to each other.
+- Strict account settings say that only your phone can change them, and a privacy change that fails says why.
 - Quitting from the icon beside the clock keeps what you were writing.
 
 ## 1.0.0 (1 January 2027)
