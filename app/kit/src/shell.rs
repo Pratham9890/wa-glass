@@ -319,8 +319,11 @@ impl Shell {
         self.body = body;
         let (go, grow) = if a.back { (Tuning::new(0.42, 0.9), Tuning::new(0.46, 0.92)) } else { (Tuning::new(0.40, 0.84), Tuning::new(0.44, 0.82)) };
         let dt = ctx.dt * self.pace;
-        let mut moving = a.shape.step_within(goal, ctx.tuning(go), ctx.tuning(grow), dt, 0.05);
-        moving |= a.round.step(round, ctx.tuning(Tuning::new(0.34, 1.0)), dt);
+        // On the way back it is a window again as soon as it looks still. The
+        // last part of a point would take a third of a second more.
+        let rest = if a.back { 1.0 } else { 0.05 };
+        let mut moving = a.shape.step_within(goal, ctx.tuning(go), ctx.tuning(grow), dt, rest);
+        moving |= a.round.step_within(round, ctx.tuning(Tuning::new(0.34, 1.0)), dt, rest);
         self.sheet_at = a.shape.rect();
         if moving {
             ctx.request_repaint();
