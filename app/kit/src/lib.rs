@@ -38,6 +38,7 @@ pub mod ogg;
 pub mod page;
 pub mod pics;
 pub mod place;
+pub mod reel;
 pub mod scan;
 pub mod secret;
 pub mod shell;

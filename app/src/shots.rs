@@ -2284,7 +2284,123 @@ fn calls(s: &mut Shots<Pools>) -> Result<(), String> {
     Ok(())
 }
 
+/// Smooth from 0 to 1, without a jump in speed or force at either end.
+fn eased(t: f32) -> f32 {
+    t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
+}
+
+/// Films the steps in the file `FILM_PLAN`, one on each line. Everything
+/// before `roll` is not in the film. Times are frames of 1/60 second.
+fn film(s: &mut Shots<Pools>, plan: &str) -> Result<(), String> {
+    for (n, line) in plan.lines().enumerate() {
+        let line = line.split(" #").next().unwrap_or_default().trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        film_step(s, line).map_err(|e| format!("line {}, {line}: {e}", n + 1))?;
+    }
+    s.cut()
+}
+
+fn film_step(s: &mut Shots<Pools>, line: &str) -> Result<(), String> {
+    let (what, rest) = line.split_once(' ').unwrap_or((line, ""));
+    // `frames | text | x | y`
+    let parts: Vec<&str> = rest.split('|').map(str::trim).collect();
+    let number = |n: usize| -> Result<f32, String> { parts.get(n).ok_or("a number is missing")?.parse().map_err(|_| "not a number".to_string()) };
+    let word = |n: usize| parts.get(n).copied().unwrap_or_default();
+    match what {
+        "roll" => s.roll()?,
+        "rest" => s.rest(),
+        "save" => s.save(rest)?,
+        "wait" => {
+            for _ in 0..number(0)? as usize {
+                s.step(&[]);
+            }
+        }
+        // To something on the screen, or a place. It follows what moves.
+        "move" => {
+            let frames = number(0)? as usize;
+            let off = vec2(number(2).unwrap_or(0.0), number(3).unwrap_or(0.0));
+            let bend = number(4).unwrap_or(0.06);
+            let from = s.mouse.0;
+            let mut to = from;
+            for n in 1..=frames {
+                if word(1).is_empty() {
+                    to = off;
+                } else if let Some(r) = s.find(word(1)) {
+                    to = r.center() + off;
+                } else if n == 1 {
+                    return Err("it is not there".into());
+                }
+                let t = eased(n as f32 / frames as f32);
+                let way = to - from;
+                let side = vec2(-way.y, way.x) * (bend * (t * std::f32::consts::PI).sin());
+                s.step(&[Event::PointerMoved(from + way * t + side)]);
+            }
+        }
+        // By this much.
+        "by" => {
+            let frames = number(0)? as usize;
+            let (from, way) = (s.mouse.0, vec2(number(1)?, number(2)?));
+            for n in 1..=frames {
+                s.step(&[Event::PointerMoved(from + way * eased(n as f32 / frames as f32))]);
+            }
+        }
+        "down" => s.step(&[Event::PointerDown]),
+        "up" => s.step(&[Event::PointerUp]),
+        "click" => {
+            s.step(&[Event::PointerDown]);
+            for _ in 0..4 {
+                s.step(&[]);
+            }
+            s.step(&[Event::PointerUp]);
+        }
+        // Somebody types, and not like a machine.
+        "type" => {
+            let each = number(0)? as usize;
+            for (n, c) in word(1).chars().enumerate() {
+                s.step(&[Event::Text(c.to_string())]);
+                let more = [0, 1, 0, 2, 0, 0, 1][n % 7] + if c == ' ' { 2 } else { 0 };
+                for _ in 1..each + more {
+                    s.step(&[]);
+                }
+            }
+        }
+        "escape" => s.step(&[Event::Key(Key::Escape)]),
+        "enter" => s.step(&[Event::Key(Key::Enter)]),
+        "scroll" => s.step(&[Event::Scroll(vec2(0.0, number(0)?))]),
+        "typing" => {
+            let k = number(0)? as usize;
+            s.app().starts_typing(k);
+            s.step(&[]);
+        }
+        "receive" => {
+            let (k, text) = (number(0)? as usize, word(1).to_string());
+            s.with(|a, ctx, _| a.receive(ctx, k, &text));
+            s.step(&[]);
+        }
+        "status" => {
+            let k = number(0)? as usize;
+            let status = if word(1) == "read" { Status::Read } else { Status::Delivered };
+            let ids: Vec<String> = s.app().chats[k].messages.iter().rev().filter(|m| m.own).take(3).map(|m| m.id.clone()).collect();
+            s.app().set_status(k, &ids, status);
+            s.step(&[]);
+        }
+        "minimize" => {
+            s.ctx().put_down = true;
+            s.step(&[]);
+        }
+        "cue" => glass_kit::reel::cue(rest, 1.0),
+        _ => return Err("unknown".into()),
+    }
+    Ok(())
+}
+
 pub fn script(s: &mut Shots<Pools>) -> Result<(), String> {
+    if let Some(file) = std::env::var_os("FILM_PLAN") {
+        let plan = std::fs::read_to_string(file).map_err(|e| e.to_string())?;
+        return film(s, &plan);
+    }
     // Every part starts fresh, `shots.ps1` runs them all at the same time.
     match std::env::var("SHOTS_ONLY").as_deref() {
         Ok("second") => return second(s),

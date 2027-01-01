@@ -1,0 +1,35 @@
+name: Demo recorder
+
+on:
+  push:
+    branches: ['film/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: film-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: rustup update stable --no-self-update
+      - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
+        with:
+          workspaces: app
+      - run: cargo +stable build --locked --release --bin wa-glass
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: recorder
+          path: app/target/release/wa-glass.exe
+          if-no-files-found: error
+          retention-days: 7

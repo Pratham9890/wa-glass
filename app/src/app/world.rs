@@ -368,7 +368,9 @@ impl Pools {
     }
 
     pub(super) fn ask(&self, what: Ask) {
-        if let Some(l) = self.office.acc().and_then(|a| a.link.as_ref()) {
+        let link = self.office.acc().and_then(|a| a.link.as_ref());
+        // The film has made-up people, and sounds as with real ones.
+        if link.is_some() || glass_kit::reel::on() {
             use super::sounds::Cue;
             match &what {
                 Ask::Send { .. } | Ask::SendFile { .. } | Ask::Forward { .. } => self.teller.sounds.play(Cue::Send),
@@ -381,6 +383,8 @@ impl Pools {
                 Ask::React { emoji, .. } if !emoji.is_empty() => self.teller.sounds.play(Cue::Reaction),
                 _ => {}
             }
+        }
+        if let Some(l) = link {
             l.ask(what);
         }
     }

@@ -46,6 +46,9 @@ pub struct Shots<A> {
     n: usize,
     problems: Vec<String>,
     size: (u32, u32),
+    reel: Option<crate::reel::Reel>,
+    /// Where the mouse is, and whether it is pressed.
+    pub mouse: (Vec2, bool),
 }
 
 /// A PDF with one page and a red square on it, for tests.
@@ -71,7 +74,40 @@ impl<A: GlassApp> Shots<A> {
 
     /// One frame of 1/60 second with these events.
     pub fn step(&mut self, events: &[Event]) {
+        for e in events {
+            match e {
+                Event::PointerMoved(p) => self.mouse.0 = *p,
+                Event::PointerDown => self.mouse.1 = true,
+                Event::PointerUp => self.mouse.1 = false,
+                _ => {}
+            }
+        }
         self.host.step(&mut self.app, FRAME, events);
+        if let Err(e) = self.record() {
+            panic!("{e}");
+        }
+    }
+
+    /// From now on every frame is part of the film.
+    pub fn roll(&mut self) -> Done {
+        crate::reel::cues();
+        self.reel = Some(crate::reel::Reel::new(&self.dir, self.size)?);
+        Ok(())
+    }
+    /// The film is complete.
+    pub fn cut(&mut self) -> Done {
+        self.reel.take().map_or(Ok(()), |r| r.end())
+    }
+    fn record(&mut self) -> Done {
+        let Some(reel) = &mut self.reel else { return Ok(()) };
+        use crate::reel::quoted;
+        let cues: Vec<String> = crate::reel::cues().iter().map(|(n, g)| format!("[{},{g}]", quoted(n))).collect();
+        let nodes: Vec<String> = self.host.ctx.access_nodes().iter().filter(|n| !n.label.is_empty())
+            .map(|n| format!("[{},{:.2},{:.2},{:.2},{:.2}]", quoted(&n.label), n.rect.min.x, n.rect.min.y, n.rect.max.x, n.rect.max.y)).collect();
+        let (at, down) = self.mouse;
+        let line = format!("{{\"n\":{},\"x\":{:.3},\"y\":{:.3},\"down\":{down},\"cues\":[{}],\"nodes\":[{}]}}", reel.frame, at.x, at.y, cues.join(","), nodes.join(","));
+        let pixels = self.host.pixels();
+        reel.add(&pixels, &line)
     }
 
     /// Another size of the screen, in points, as when Windows minimizes the
@@ -470,6 +506,11 @@ fn at(r: Rect) -> String {
 pub(crate) fn run<A: GlassApp>(dir: &str, size: (f32, f32), script: fn(&mut Shots<A>) -> Done) -> i32 {
     let dir = PathBuf::from(dir);
     crate::win::test();
+    let film = std::env::var_os("FILM_PLAN").is_some();
+    if film {
+        crate::reel::begin();
+    }
+    let ppp = crate::reel::scale().filter(|_| film).unwrap_or(PPP);
     let mut problems = Vec::new();
     let mut made = 0;
     let result = std::panic::catch_unwind(AssertUnwindSafe(|| -> Done {
@@ -477,13 +518,17 @@ pub(crate) fn run<A: GlassApp>(dir: &str, size: (f32, f32), script: fn(&mut Shot
         // The app starts with nothing saved, and never touches the real data.
         let data = dir.join("glass-kit-test-data");
         let _ = std::fs::remove_dir_all(&data);
-        let pixels = ((size.0 * PPP) as u32, (size.1 * PPP) as u32);
-        let mut host = Headless::new(pixels.0, pixels.1, PPP)?;
+        let pixels = ((size.0 * ppp) as u32, (size.1 * ppp) as u32);
+        let mut host = Headless::new(pixels.0, pixels.1, ppp)?;
         host.ctx.set_accessibility(true);
         let wall = image::load_from_memory(include_bytes!("../art/wall.jpg")).map_err(|e| e.to_string())?;
-        let wall = wall.resize_exact(3360, 2100, imageops::FilterType::Triangle).to_rgba8();
+        let wall = match std::env::var_os("FILM_WALL").filter(|_| film) {
+            // Exactly as large as the screen.
+            Some(file) => image::open(file).map_err(|e| e.to_string())?.resize_to_fill(pixels.0, pixels.1, imageops::FilterType::Lanczos3).to_rgba8(),
+            None => wall.resize_exact(3360, 2100, imageops::FilterType::Triangle).to_rgba8(),
+        };
         let app = Host::<A>::new(data.clone(), Some(wall), None);
-        let mut s = Shots { host, app, dir: dir.clone(), n: 0, problems: Vec::new(), size: pixels };
+        let mut s = Shots { host, app, dir: dir.clone(), n: 0, problems: Vec::new(), size: pixels, reel: None, mouse: (Vec2::ZERO, false) };
         s.app.setup(&mut s.host.ctx);
         s.rest();
         let done = script(&mut s);

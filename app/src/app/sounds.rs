@@ -230,6 +230,7 @@ impl Sounds {
     fn start(&self, cue: Cue, preview: bool) {
         let mut s = self.0.lock().unwrap();
         let i = cue as usize;
+        glass_kit::reel::cue(CUES[i].1, s.levels[i].volume as f32 / 100.0);
         let Some(gain) = s.levels[i].gain(cue, s.enabled, s.gaming || glass_kit::capture::gaming(), preview) else { return };
         s.ensure_stream(&self.0);
         s.queue(cue, gain, preview);

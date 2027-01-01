@@ -281,7 +281,7 @@ impl Shell {
 
     /// Where the sheet is as a window, seen from the whole desktop.
     pub fn home(&self, ctx: &Context) -> Rect {
-        let Some(p) = ctx.window_place else { return ctx.screen.shrink(MARGIN) };
+        let Some(p) = ctx.window_place else { return crate::reel::stage(ctx.screen).unwrap_or(ctx.screen.shrink(MARGIN)) };
         let r = match p.zoomed {
             true => ctx.screen.expand(12.0),
             false => Rect::from_min_size(vec2(p.at.0, p.at.1), vec2(p.size.0, p.size.1)),
@@ -302,7 +302,7 @@ impl Shell {
         }
         let home = self.home(ctx);
         let Some(a) = &mut self.aside else {
-            self.body = ctx.screen.shrink(MARGIN);
+            self.body = crate::reel::stage(ctx.screen).unwrap_or(ctx.screen.shrink(MARGIN));
             self.sheet_at = self.body;
             return;
         };
@@ -518,7 +518,8 @@ impl Shell {
                 let uv = |p: Vec2| vec2((at.x + p.x * ppp) / size.x, (at.y + p.y * ppp) / size.y);
                 let uv = Rect { min: uv(area.min), max: uv(area.max) };
                 let image = d.image;
-                ctx.window_desk = Some((image, [at.x, at.y]));
+                // A film shows the desktop around the glass too.
+                ctx.window_desk = (!crate::reel::on()).then_some((image, [at.x, at.y]));
                 ctx.background().image(area, 0.0, image, uv, Color::WHITE);
             }
             None => {
@@ -529,6 +530,9 @@ impl Shell {
         let id = Id::new("sheet");
         let mut m = self.tune.sheet();
         let mut round = RADIUS;
+        if crate::reel::on() {
+            (m.shadow, m.shadow_radius, m.shadow_y) = (self.tune.shadow, 16.0, 4.0);
+        }
         if let Some(a) = &self.aside {
             // Small, it bends less, and its shadow is drawn like everything.
             let small = (body.width().min(body.height()) / 420.0).clamp(0.12, 1.0);
@@ -892,7 +896,7 @@ impl<A: GlassApp> App for Host<A> {
             Some(p) => {
                 let (w, h) = p.dimensions();
                 let image = ctx.add_live_image(w, h, p.into_raw());
-                self.shell.desktop = Some(Desktop { image, w, h, at: (-230, -130) });
+                self.shell.desktop = Some(Desktop { image, w, h, at: if crate::reel::on() { (0, 0) } else { (-230, -130) } });
             }
             None if self.check.is_some() && std::env::args().any(|a| a == "--stand-in") => {
                 // To measure while the screen is off and has no picture.
