@@ -1,6 +1,6 @@
 //! Live picture of the desktop behind the window.
 //!
-//! The window hides itself from capture, so what Windows hands over is the
+//! The window hides itself from this one way to capture, so what Windows hands over is the
 //! desktop without it. The whole monitor is kept, which lets the window move
 //! without waiting for a new picture. Only the parts that changed are sent on.
 //!
@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use rust_glass::context::Waker;
-use windows::Win32::Foundation::{HMODULE, HWND, RECT};
+use windows::Win32::Foundation::{BOOL, HMODULE, HWND, RECT};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_UNKNOWN;
 use windows::Win32::Graphics::Direct3D11::*;
@@ -22,7 +22,6 @@ use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, HMONITOR, MONITORINFO, MONI
 use windows::Win32::UI::WindowsAndMessaging::{
     GW_HWNDPREV, GetClassNameW, GetForegroundWindow, GetShellWindow, GetWindow, GetWindowLongW, GWL_STYLE, WS_CAPTION, GetWindowRect, GWL_EXSTYLE, IsIconic, IsWindowVisible,
     WS_EX_LAYERED, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
-    SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
 };
 use windows::core::{Interface, Result};
 
@@ -57,8 +56,6 @@ pub struct Inbox {
 
 pub struct Capture {
     pub inbox: Arc<Mutex<Inbox>>,
-    paused: Arc<AtomicBool>,
-    hwnd: isize,
 }
 
 impl Capture {
@@ -80,21 +77,19 @@ impl Capture {
 
     pub fn start(hwnd: isize, waker: Option<Waker>) -> Self {
         let inbox = Arc::new(Mutex::new(Inbox { status: "starting".into(), ..Default::default() }));
-        let paused = Arc::new(AtomicBool::new(false));
-        let me = Self { inbox: inbox.clone(), paused: paused.clone(), hwnd };
-        if !me.hide_from_capture(true) {
+        let me = Self { inbox: inbox.clone() };
+        if !hide_from_duplication(HWND(hwnd as _)) {
             inbox.lock().unwrap().status = "this Windows version cannot hide the window from capture".into();
             return me;
         }
         std::thread::spawn(move || {
             let mut last = Last::default();
             loop {
-                // Keep tracking fullscreen changes even with a frozen background.
-                if obscured(HWND(hwnd as _)) || paused.load(Ordering::Relaxed) {
+                if obscured(HWND(hwnd as _)) {
                     std::thread::sleep(Duration::from_millis(100));
                     continue;
                 }
-                if let Err(e) = session(HWND(hwnd as _), &inbox, &paused, waker.as_ref(), &mut last) {
+                if let Err(e) = session(HWND(hwnd as _), &inbox, waker.as_ref(), &mut last) {
                     inbox.lock().unwrap().status = format!("waiting for the desktop: {}", e.message());
                     if let Some(w) = &waker {
                         w.wake();
@@ -105,27 +100,29 @@ impl Capture {
         });
         me
     }
+}
 
-    /// Holds the last picture and lets screenshots see the window, or goes
-    /// back to live.
-    pub fn freeze(&self, on: bool) {
-        if on {
-            self.paused.store(true, Ordering::Relaxed);
-            // The thread gives up its session within one wait.
-            std::thread::sleep(Duration::from_millis(70));
-            self.hide_from_capture(false);
-        } else {
-            self.hide_from_capture(true);
-            std::thread::sleep(Duration::from_millis(50));
-            self.paused.store(false, Ordering::Relaxed);
-        }
-    }
+#[link(name = "user32", kind = "raw-dylib")]
+unsafe extern "system" {
+    fn SetWindowCompositionAttribute(hwnd: HWND, data: *mut Attribute) -> BOOL;
+}
 
-    fn hide_from_capture(&self, on: bool) -> bool {
-        let how = if on { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE };
-        // SAFETY: the window belongs to this process and lives as long as it.
-        unsafe { SetWindowDisplayAffinity(HWND(self.hwnd as _), how) }.is_ok()
-    }
+/// `WINDOWCOMPOSITIONATTRIBDATA`. Windows describes it, its crate leaves it out.
+#[repr(C)]
+struct Attribute {
+    which: u32,
+    value: *mut BOOL,
+    size: usize,
+}
+
+/// Leaves the window out of desktop duplication, which the glass is made from.
+/// Screenshots take other ways and keep seeing it.
+fn hide_from_duplication(hwnd: HWND) -> bool {
+    const WCA_EXCLUDED_FROM_DDA: u32 = 24;
+    let mut on = BOOL::from(true);
+    let mut data = Attribute { which: WCA_EXCLUDED_FROM_DDA, value: &mut on, size: size_of::<BOOL>() };
+    // SAFETY: the window belongs to this process, and `data` and `on` outlive the call.
+    unsafe { SetWindowCompositionAttribute(hwnd, &mut data) }.as_bool()
 }
 
 /// The output that shows `monitor`, with the graphics card it is plugged into.
@@ -308,9 +305,9 @@ struct Last {
     pixels: Vec<u8>,
 }
 
-/// Captures one monitor until the window moves to another, capture is paused
+/// Captures one monitor until the window moves to another
 /// or Windows ends it, for example at a resolution change.
-fn session(hwnd: HWND, inbox: &Mutex<Inbox>, paused: &AtomicBool, waker: Option<&Waker>, last: &mut Last) -> Result<()> {
+fn session(hwnd: HWND, inbox: &Mutex<Inbox>, waker: Option<&Waker>, last: &mut Last) -> Result<()> {
     // SAFETY: COM calls on interfaces owned by this function. The mapped
     // memory is read only between Map and Unmap and within its row pitch.
     unsafe {
@@ -366,7 +363,7 @@ fn session(hwnd: HWND, inbox: &Mutex<Inbox>, paused: &AtomicBool, waker: Option<
         let mut wait = Duration::ZERO;
         loop {
             std::thread::sleep(wait);
-            if paused.load(Ordering::Relaxed) || obscured(hwnd)
+            if obscured(hwnd)
                 || MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) != monitor
             {
                 return Ok(());

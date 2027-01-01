@@ -136,9 +136,9 @@ The window can't lie over the taskbar, and it lives on one monitor at a time.
 
 `kit/src/capture.rs`, 355 lines. The steps, if you want to change it or need it somewhere else:
 
-1. **Hide the own window from capturing**: `SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)`. Without it the
-   glass would see itself, over and over. Needs Windows 10 version 2004. This is also why screenshots and screen
-   sharing don't show the app.
+1. **Hide the own window from desktop duplication**: `SetWindowCompositionAttribute` with `WCA_EXCLUDED_FROM_DDA`.
+   Without it the glass would see itself, over and over. `SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)`
+   would do as well, but it hides the window from screenshots too.
 2. **A thread of its own** finds the monitor (`MonitorFromWindow`), the graphics card it is plugged into, and
    starts `IDXGIOutput1::DuplicateOutput`. Windows then hands over every new picture of the desktop.
 3. **Take the whole monitor, not only the part behind the window.** Then the window can move without waiting for a new
@@ -154,8 +154,7 @@ The window can't lie over the taskbar, and it lives on one monitor at a time.
 8. **Draw it** as an image behind everything, larger than the window: `ctx.screen.expand(64.0)`, because the edge of
    the glass bends things in from outside. The part of the picture (`uv`) follows from the place of the window
    (`ctx.window_pos`) and of the monitor.
-9. **Freeze**: stop taking pictures first, then switch the hiding off, and the window can be seen in screenshots.
-10. **No desktop at all** (too old Windows, remote desktop): a color gradient, and the app works all the same.
+9. **No desktop at all** (too old Windows, remote desktop): a color gradient, and the app works all the same.
 
 What didn't work: Windows' own Acrylic and Mica only blur and can't bend. A see-through window without
 capturing can't bend either, since Windows doesn't tell what is behind. Taking screenshots with GDI is too slow. The
@@ -178,8 +177,7 @@ Privacy: the picture of the desktop only exists in memory. Never save it, never 
 ## Limits
 
 - Windows 10 version 2004 or newer, DirectX 12 graphics. No Mac and no Linux with this kit.
-- The window is missing in screenshots, recordings and screen sharing, unless "Freeze for a screenshot" is on.
-  Tell the user, or they think it is broken.
+- Recordings and screen sharing that use desktop duplication themselves don't show the window. Screenshots do.
 - Videos with copy protection behind the window are black.
 - One monitor at a time. On another monitor it starts the capturing again, which takes a moment.
 - In a game in full screen there is nothing to capture. Close or minimize the app while playing.
