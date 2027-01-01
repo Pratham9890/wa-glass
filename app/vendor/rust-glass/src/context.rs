@@ -277,6 +277,8 @@ pub(crate) struct ImageUpload {
     pub h: u32,
     pub rgba: Vec<u8>,
     pub mips: bool,
+    /// The smaller versions, if they are made already.
+    pub small: Vec<Vec<u8>>,
 }
 
 /// The outline of a window without a frame, set in [`Context::window_shape`].
@@ -1406,9 +1408,15 @@ impl Context {
     /// channel, and returns its id. Draw it with [`Ui::image`](crate::Ui::image)
     /// or [`Painter::image`](crate::Painter::image).
     pub fn add_image(&mut self, width: u32, height: u32, rgba: Vec<u8>) -> ImageId {
+        self.add_image_with(width, height, rgba, Vec::new())
+    }
+
+    /// The same for an image whose smaller versions were made on another
+    /// thread, by [`halves`](crate::halves). That saves the time in the frame.
+    pub fn add_image_with(&mut self, width: u32, height: u32, rgba: Vec<u8>, small: Vec<Vec<u8>>) -> ImageId {
         let id = ImageId(self.next_image);
         self.next_image += 1;
-        self.uploads.push(ImageUpload { id, w: width, h: height, rgba, mips: true });
+        self.uploads.push(ImageUpload { id, w: width, h: height, rgba, mips: true, small });
         id
     }
 
@@ -1417,7 +1425,7 @@ impl Context {
     pub fn add_live_image(&mut self, width: u32, height: u32, rgba: Vec<u8>) -> ImageId {
         let id = ImageId(self.next_image);
         self.next_image += 1;
-        self.uploads.push(ImageUpload { id, w: width, h: height, rgba, mips: false });
+        self.uploads.push(ImageUpload { id, w: width, h: height, rgba, mips: false, small: Vec::new() });
         id
     }
 

@@ -94,7 +94,7 @@ impl Headless {
         run_ui(&mut self.ctx, app, &self.info, size, self.ppp, self.time, events);
         self.info.ui_ms = t0.elapsed().as_secs_f32() * 1000.0;
         for u in self.ctx.uploads.drain(..) {
-            self.renderer.add_image(u.w, u.h, &u.rgba, u.mips);
+            self.renderer.add_image(u.w, u.h, &u.rgba, u.mips, &u.small);
         }
         for p in self.ctx.patches.drain(..) {
             self.renderer.update_image(&p);

@@ -1,7 +1,7 @@
 //! Photos and files in messages: fetched when they come into view, read
 //! beside the window, opened and saved.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 use glass_kit::prelude::*;
@@ -16,6 +16,10 @@ const SMALL: u32 = 900;
 const LARGEST: u32 = 2200;
 /// So many photos stay in memory.
 const KEPT: usize = 60;
+/// And no more than this, in bytes: large ones are as much as ten others.
+const ROOM: usize = 320 << 20;
+/// A frame takes in no more new pixels than this, so that it is not late.
+const AT_ONCE: u32 = 3_000_000;
 /// Files that a program of Windows only shows. Anything else is not opened,
 /// because it could do something, but shown in its folder.
 const SHOWS: [&str; 25] = [
@@ -24,13 +28,18 @@ const SHOWS: [&str; 25] = [
 
 /// A picture that was read, or a file that was saved.
 pub enum Got {
-    Picture { id: String, size: (u32, u32), rgba: Vec<u8>, level: u8 },
+    /// `small` are its smaller versions.
+    Picture { id: String, size: (u32, u32), rgba: Vec<u8>, small: Vec<Vec<u8>>, level: u8 },
     NoPicture(String),
     Saved(Result<PathBuf, String>),
 }
 
 pub struct Media {
     pub jobs: Jobs<Got>,
+    /// Read, and waits for its frame.
+    came: VecDeque<Got>,
+    /// How much memory a picture takes.
+    bytes: HashMap<String, usize>,
     /// Width by height of the pictures.
     pub aspect: HashMap<String, f32>,
     /// How good the picture is that was asked for, and the one that is
@@ -53,6 +62,8 @@ impl Media {
         let read = |name: &str, or: bool| shell.settings.read(&format!("fetch {name}")).unwrap_or(or);
         Self {
             jobs: Jobs::new(ctx),
+            came: VecDeque::new(),
+            bytes: HashMap::new(),
             aspect: HashMap::new(),
             asked: HashMap::new(),
             shown: HashMap::new(),
@@ -73,6 +84,7 @@ impl Media {
         self.failed.contains(id)
     }
     pub fn clear(&mut self) {
+        self.bytes.clear();
         self.aspect.clear();
         self.asked.clear();
         self.shown.clear();
@@ -130,6 +142,12 @@ fn copy_to(file: &Path, folder: &Path, name: &str) -> Result<PathBuf, String> {
     Err("There are too many files with that name".into())
 }
 
+/// With its smaller versions, which would cost a frame time.
+fn picture(id: String, size: (u32, u32), rgba: Vec<u8>, level: u8) -> Got {
+    let small = glass_kit::rust_glass::halves(size.0, size.1, &rgba);
+    Got::Picture { id, size, rgba, small, level }
+}
+
 fn read_picture(data: &[u8], most: u32) -> Option<((u32, u32), Vec<u8>)> {
     let mut r = image::ImageReader::new(std::io::Cursor::new(data)).with_guessed_format().ok()?;
     let mut limits = image::Limits::default();
@@ -183,22 +201,22 @@ impl Pools {
             if film && level == 3 {
                 return;
             }
-            self.media.jobs.run(move || {
+            self.media.jobs.run_in_line(move || {
                 if film {
                     let got = glass_kit::film::still(&file, size);
-                    return got.map_or(Got::NoPicture(id.clone()), |s| Got::Picture { id, size: (s.picture.width, s.picture.height), rgba: s.picture.rgba, level });
+                    return got.map_or(Got::NoPicture(id.clone()), |s| picture(id, (s.picture.width, s.picture.height), s.picture.rgba, level));
                 }
                 let got = std::fs::read(&file).ok().and_then(|d| read_picture(&d, size));
-                got.map_or(Got::NoPicture(id.clone()), |(size, rgba)| Got::Picture { id, size, rgba, level })
+                got.map_or(Got::NoPicture(id.clone()), |(size, rgba)| picture(id, size, rgba, level))
             });
             return;
         }
         if !p.preview.is_empty() && asked == 0 {
             self.media.asked.insert(id.clone(), 1);
             let data = p.preview.clone();
-            self.media.jobs.run(move || {
+            self.media.jobs.run_in_line(move || {
                 let got = read_picture(&data, 400);
-                got.map_or(Got::NoPicture(id.clone()), |(size, rgba)| Got::Picture { id, size, rgba, level: 1 })
+                got.map_or(Got::NoPicture(id.clone()), |(size, rgba)| picture(id, size, rgba, 1))
             });
         }
         if wanted {
@@ -329,16 +347,21 @@ impl Pools {
 
     /// Everything that was read since the last frame.
     pub(super) fn media_came(&mut self, ctx: &mut Context, shell: &mut Shell) {
-        for got in self.media.jobs.done() {
+        let new = self.media.jobs.done();
+        self.media.came.extend(new);
+        let mut pixels = 0;
+        while pixels < AT_ONCE && let Some(got) = self.media.came.pop_front() {
             match got {
-                Got::Picture { id, size, rgba, level } => {
+                Got::Picture { id, size, rgba, small, level } => {
                     // A small one that comes late does not replace a better one.
                     if self.media.shown.get(&id).is_some_and(|l| *l > level) {
                         continue;
                     }
                     self.media.shown.insert(id.clone(), level);
                     self.shaped(&id, size.0 as f32 / size.1.max(1) as f32);
-                    let picture = ctx.add_image(size.0, size.1, rgba);
+                    pixels += size.0 * size.1;
+                    self.media.bytes.insert(id.clone(), rgba.len() * 4 / 3);
+                    let picture = ctx.add_image_with(size.0, size.1, rgba, small);
                     if let Some(old) = self.pictures.insert(id, picture) {
                         ctx.remove_image(old);
                     }
@@ -369,7 +392,7 @@ impl Pools {
     /// Photos nobody looked at for long go out of the memory. They are read
     /// again when they come into view.
     fn forget_old(&mut self, ctx: &mut Context) {
-        while !self.made_up && self.pictures.len() > KEPT {
+        while !self.made_up && (self.pictures.len() > KEPT || self.pictures.keys().filter_map(|id| self.media.bytes.get(id)).sum::<usize>() > ROOM) {
             let old = self.pictures.keys().map(|id| (self.media.seen.get(id).copied().unwrap_or(0.0), id)).min_by(|a, b| a.0.total_cmp(&b.0));
             let Some((_, id)) = old.filter(|o| ctx.time - o.0 > 3.0) else { return };
             let id = id.clone();
@@ -378,6 +401,7 @@ impl Pools {
             }
             self.media.asked.remove(&id);
             self.media.shown.remove(&id);
+            self.media.bytes.remove(&id);
         }
     }
 }

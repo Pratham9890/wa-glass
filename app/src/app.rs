@@ -327,7 +327,12 @@ impl GlassApp for Pools {
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
 
     fn opening(folder: &std::path::Path) -> bool {
-        crate::update::opening(folder)
+        let opens = crate::update::opening(folder);
+        // With made-up people the real ones are not touched.
+        if opens && !std::env::args().skip(1).any(|a| ["--play", "--aside", "--long", "--made-up"].contains(&a.as_str())) {
+            world::open_early(folder);
+        }
+        opens
     }
 
     const OWN_SETTINGS: bool = true;

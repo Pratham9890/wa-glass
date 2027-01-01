@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use glass_kit::db::{Db, Step, rusqlite};
-use rusqlite::{Connection, OptionalExtension, Row, named_params, params, params_from_iter};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, named_params, params, params_from_iter};
 
 use crate::model::*;
 
@@ -190,6 +190,31 @@ UPDATE messages SET
 WHERE chat = :chat AND id = :id
 ";
 
+const ADD_UNREAD: &str = "INSERT INTO chats (id, unread, is_group) VALUES (?1, ?2, ?1 LIKE '%@g.us') ON CONFLICT (id) DO UPDATE SET unread = unread + excluded.unread";
+
+/// Makes looking for something quick. None of this is needed to read the
+/// messages, so an older app does not mind it, and keeps it right by the way.
+///
+/// `words` knows in which rows three letters stand side by side. It does not
+/// keep the text, nor where in it they are.
+const QUICK: &str = "
+CREATE INDEX IF NOT EXISTS messages_by_end ON messages (expires) WHERE expires > 0;
+CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5(text, detail, content='', contentless_delete=1, detail=none, tokenize='trigram');
+CREATE TRIGGER IF NOT EXISTS words_new AFTER INSERT ON messages BEGIN
+    DELETE FROM words WHERE rowid = new.rowid;
+    INSERT INTO words (rowid, text, detail) VALUES (new.rowid, new.text, new.detail);
+END;
+CREATE TRIGGER IF NOT EXISTS words_gone AFTER DELETE ON messages BEGIN
+    DELETE FROM words WHERE rowid = old.rowid;
+END;
+CREATE TRIGGER IF NOT EXISTS words_changed AFTER UPDATE OF text, detail ON messages WHEN old.text <> new.text OR old.detail <> new.detail BEGIN
+    DELETE FROM words WHERE rowid = new.rowid;
+    INSERT INTO words (rowid, text, detail) VALUES (new.rowid, new.text, new.detail);
+END;
+";
+/// So many old messages get into `words` at a time. Others wait that long.
+const WORDS_AT_ONCE: usize = 2000;
+
 /// A person, and the fields that are given.
 const CHANGE_PERSON: &str = "
 INSERT INTO people (id, name, push, phone, face)
@@ -267,6 +292,7 @@ impl Store {
         // WhatsApp hears that a message arrived once it is here, so it has to
         // be on the disk for sure.
         db.ask(|c| c.execute_batch("PRAGMA synchronous = FULL"))?;
+        learn_words(&db);
         Ok(Self { db, sought: Arc::default() })
     }
 
@@ -450,18 +476,42 @@ impl Store {
         let sought = self.sought.clone();
         let number = sought.fetch_add(1, Ordering::Relaxed) + 1;
         self.db.ask(move |c| {
+            let says = |row: &Row| -> rusqlite::Result<bool> {
+                // The two columns that can say it, before the whole message
+                // is taken apart.
+                let (said, detail): (String, String) = (row.get(6)?, row.get(7)?);
+                Ok(said.to_lowercase().contains(&needle) || detail.to_lowercase().contains(&needle))
+            };
             let mut out = Vec::new();
+            if let Some(ask) = letters(&needle).filter(|_| words_from(c).is_ok_and(|w| w.is_none())) {
+                // Only where they are first: whole messages would take long to sort.
+                let rows: Vec<i64> = {
+                    let mut q = c.prepare_cached(&format!(
+                        "SELECT m.rowid FROM words CROSS JOIN messages m ON m.rowid = words.rowid WHERE words MATCH ?1 AND m.kind <> ?2 \
+                         AND CASE WHEN ?3 IS NULL THEN m.chat <> '{STATUS}' ELSE m.chat = ?3 END ORDER BY m.time DESC, m.id DESC"
+                    ))?;
+                    let rows = q.query_map(params![ask, kind_number(Kind::Deleted), only], |r| r.get(0))?;
+                    rows.collect::<rusqlite::Result<_>>()?
+                };
+                let mut q = c.prepare_cached(&format!("SELECT {MESSAGE_COLUMNS} FROM messages WHERE rowid = ?1"))?;
+                for id in rows {
+                    if out.len() >= count || sought.load(Ordering::Relaxed) != number {
+                        break;
+                    }
+                    let found = q.query_row(params![id], |row| Ok(if says(row)? { Some(message_from(row)?) } else { None })).optional()?;
+                    out.extend(found.flatten());
+                }
+                drop(q);
+                fill_reactions(c, &mut out)?;
+                return Ok(out);
+            }
             let mut read = |sql: &str, args: &[&dyn rusqlite::ToSql]| -> rusqlite::Result<()> {
                 let mut q = c.prepare_cached(sql)?;
                 let mut rows = q.query(args)?;
                 while sought.load(Ordering::Relaxed) == number
                     && let Some(row) = rows.next()?
                 {
-                    // The two columns that can say it, before the whole message
-                    // is taken apart.
-                    let said: String = row.get(6)?;
-                    let detail: String = row.get(7)?;
-                    if !said.to_lowercase().contains(&needle) && !detail.to_lowercase().contains(&needle) {
+                    if !says(row)? {
                         continue;
                     }
                     out.push(message_from(row)?);
@@ -579,85 +629,20 @@ impl Store {
         }
         self.db.ask(move |c| {
             let tx = c.transaction()?;
-            let mut new = 0usize;
-            let mut touched: HashMap<String, i64> = HashMap::new();
-            {
-                let mut insert = tx.prepare_cached(INSERT_MESSAGE)?;
-                let mut update = tx.prepare_cached(UPDATE_MESSAGE)?;
-                for m in &messages {
-                    let quote = m.quote.clone().unwrap_or_default();
-                    let media = m.media.clone().unwrap_or_default();
-                    let file = media.file.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-                    let added = insert.execute(named_params! {
-                        ":chat": m.chat,
-                        ":id": m.id,
-                        ":sender": m.sender,
-                        ":own": m.own as i64,
-                        ":time": m.time,
-                        ":kind": kind_number(m.kind),
-                        ":text": m.text,
-                        ":detail": m.detail,
-                        ":quote_id": quote.id,
-                        ":quote_sender": quote.sender,
-                        ":quote_text": quote.text,
-                        ":forwarded": m.forwarded as i64,
-                        ":status": status_number(m.status),
-                        ":raw": m.raw,
-                        ":edited": m.edited as i64,
-                        ":starred": m.starred as i64,
-                        ":mime": media.mime,
-                        ":size": media.size as i64,
-                        ":width": media.width as i64,
-                        ":height": media.height as i64,
-                        ":preview": media.preview,
-                        ":file": file,
-                        ":mentions": mentions_text(&m.mentions),
-                        ":expires": m.expires,
-                        ":more": more_text(&m.more),
-                        ":heard": m.heard as i64,
-                        ":due": m.due,
-                    })?;
-                    if added > 0 {
-                        new += 1;
-                    } else {
-                        update.execute(named_params! {
-                            ":chat": m.chat,
-                            ":id": m.id,
-                            ":text": m.text,
-                            ":kind": kind_number(m.kind),
-                            ":plain": kind_number(Kind::Text),
-                            ":detail": m.detail,
-                            ":quote_id": quote.id,
-                            ":quote_sender": quote.sender,
-                            ":quote_text": quote.text,
-                            ":raw": m.raw,
-                            ":status": status_number(m.status),
-                            ":waiting": status_number(Status::Waiting),
-                            ":failed": status_number(Status::Failed),
-                            ":edited": m.edited as i64,
-                            ":mime": media.mime,
-                            ":size": media.size as i64,
-                            ":width": media.width as i64,
-                            ":height": media.height as i64,
-                            ":preview": media.preview,
-                            ":file": file,
-                            ":mentions": mentions_text(&m.mentions),
-                            ":expires": m.expires,
-                            ":more": more_text(&m.more),
-                            ":heard": m.heard as i64,
-                        })?;
-                    }
-                    let last = touched.entry(m.chat.clone()).or_insert(i64::MIN);
-                    *last = (*last).max(m.time);
-                }
+            let new = put(&tx, &messages)?;
+            tx.commit()?;
+            Ok(new)
+        })
+    }
+    /// One that just came. `counts`: if it is new, its chat has one more that
+    /// nobody has read.
+    pub fn add_news(&self, message: Message, counts: bool) -> Result<bool, String> {
+        self.db.ask(move |c| {
+            let tx = c.transaction()?;
+            let new = put(&tx, std::slice::from_ref(&message))? > 0;
+            if new && counts {
+                tx.prepare_cached(ADD_UNREAD)?.execute(params![message.chat, 1])?;
             }
-            let mut move_on = tx.prepare_cached(
-                "INSERT INTO chats (id, last, is_group) VALUES (?1, ?2, ?1 LIKE '%@g.us') ON CONFLICT (id) DO UPDATE SET last = max(last, excluded.last)",
-            )?;
-            for (chat, last) in touched {
-                move_on.execute(params![chat, last])?;
-            }
-            drop(move_on);
             tx.commit()?;
             Ok(new)
         })
@@ -1284,10 +1269,7 @@ impl Store {
     pub fn add_unread(&self, chat: &str, by: u32) -> Result<u32, String> {
         let chat = chat.to_string();
         let count: i64 = self.db.ask(move |c| {
-            c.execute(
-                "INSERT INTO chats (id, unread, is_group) VALUES (?1, ?2, ?1 LIKE '%@g.us') ON CONFLICT (id) DO UPDATE SET unread = unread + excluded.unread",
-                params![chat, by as i64],
-            )?;
+            c.execute(ADD_UNREAD, params![chat, by as i64])?;
             c.query_row("SELECT unread FROM chats WHERE id = ?1", params![chat], |r| r.get(0))
         })?;
         Ok(count.max(0) as u32)
@@ -1491,6 +1473,90 @@ fn mentions_from(text: &str) -> Vec<Mention> {
     text.lines().filter_map(|l| l.split_once('\t')).map(|(who, name)| Mention { who: who.into(), name: name.into() }).collect()
 }
 
+/// Adds messages, or changes the ones that are there. Returns how many were new.
+fn put(tx: &Transaction, messages: &[Message]) -> rusqlite::Result<usize> {
+    let mut new = 0usize;
+    let mut touched: HashMap<String, i64> = HashMap::new();
+    {
+        let mut insert = tx.prepare_cached(INSERT_MESSAGE)?;
+        let mut update = tx.prepare_cached(UPDATE_MESSAGE)?;
+        for m in messages {
+            let quote = m.quote.clone().unwrap_or_default();
+            let media = m.media.clone().unwrap_or_default();
+            let file = media.file.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+            let added = insert.execute(named_params! {
+                ":chat": m.chat,
+                ":id": m.id,
+                ":sender": m.sender,
+                ":own": m.own as i64,
+                ":time": m.time,
+                ":kind": kind_number(m.kind),
+                ":text": m.text,
+                ":detail": m.detail,
+                ":quote_id": quote.id,
+                ":quote_sender": quote.sender,
+                ":quote_text": quote.text,
+                ":forwarded": m.forwarded as i64,
+                ":status": status_number(m.status),
+                ":raw": m.raw,
+                ":edited": m.edited as i64,
+                ":starred": m.starred as i64,
+                ":mime": media.mime,
+                ":size": media.size as i64,
+                ":width": media.width as i64,
+                ":height": media.height as i64,
+                ":preview": media.preview,
+                ":file": file,
+                ":mentions": mentions_text(&m.mentions),
+                ":expires": m.expires,
+                ":more": more_text(&m.more),
+                ":heard": m.heard as i64,
+                ":due": m.due,
+            })?;
+            if added > 0 {
+                new += 1;
+            } else {
+                update.execute(named_params! {
+                    ":chat": m.chat,
+                    ":id": m.id,
+                    ":text": m.text,
+                    ":kind": kind_number(m.kind),
+                    ":plain": kind_number(Kind::Text),
+                    ":detail": m.detail,
+                    ":quote_id": quote.id,
+                    ":quote_sender": quote.sender,
+                    ":quote_text": quote.text,
+                    ":raw": m.raw,
+                    ":status": status_number(m.status),
+                    ":waiting": status_number(Status::Waiting),
+                    ":failed": status_number(Status::Failed),
+                    ":edited": m.edited as i64,
+                    ":mime": media.mime,
+                    ":size": media.size as i64,
+                    ":width": media.width as i64,
+                    ":height": media.height as i64,
+                    ":preview": media.preview,
+                    ":file": file,
+                    ":mentions": mentions_text(&m.mentions),
+                    ":expires": m.expires,
+                    ":more": more_text(&m.more),
+                    ":heard": m.heard as i64,
+                })?;
+            }
+            let last = touched.entry(m.chat.clone()).or_insert(i64::MIN);
+            *last = (*last).max(m.time);
+        }
+    }
+    let mut move_on = tx.prepare_cached(
+        "INSERT INTO chats (id, last, is_group) VALUES (?1, ?2, ?1 LIKE '%@g.us') ON CONFLICT (id) DO UPDATE SET last = max(last, excluded.last)",
+    )?;
+    for (chat, last) in touched {
+        move_on.execute(params![chat, last])?;
+    }
+    drop(move_on);
+    Ok(new)
+}
+
 /// Takes these messages out, with everything that belongs to them. Returns
 /// where their files are.
 fn take_out(c: &mut Connection, chat: &str, ids: &[String]) -> rusqlite::Result<Vec<PathBuf>> {
@@ -1593,7 +1659,59 @@ fn bring_up_to_date(c: &mut Connection) -> rusqlite::Result<()> {
         }
     }
     tx.execute_batch(REACTIONS_TABLE)?;
+    tx.execute_batch(QUICK)?;
     tx.commit()
+}
+
+/// How far `words` has come: everything from this row on. Nothing once it is
+/// done.
+fn words_from(c: &Connection) -> rusqlite::Result<Option<i64>> {
+    let said: Option<String> = c.prepare_cached("SELECT id FROM marks WHERE kind = 'words'")?.query_row([], |r| r.get(0)).optional()?;
+    Ok(match said.as_deref() {
+        Some("all") => None,
+        from => Some(from.and_then(|f| f.parse().ok()).unwrap_or(i64::MAX)),
+    })
+}
+
+/// The messages from before there was `words` get into it, the newest first
+/// and in small parts, so nobody waits for all of them.
+fn learn_words(db: &Db) {
+    let more = db.clone();
+    db.later(move |c| {
+        let Some(from) = words_from(c)? else { return Ok(()) };
+        let tx = c.transaction()?;
+        let rows: Vec<i64> = {
+            let mut q = tx.prepare_cached("SELECT rowid FROM messages WHERE rowid < ?1 ORDER BY rowid DESC LIMIT ?2")?;
+            let rows = q.query_map(params![from, WORDS_AT_ONCE as i64], |r| r.get(0))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        if let (Some(last), Some(first)) = (rows.first(), rows.last()) {
+            tx.execute("INSERT OR REPLACE INTO words (rowid, text, detail) SELECT rowid, text, detail FROM messages WHERE rowid BETWEEN ?1 AND ?2", params![first, last])?;
+        }
+        let done = rows.len() < WORDS_AT_ONCE;
+        let at = rows.last().filter(|_| !done).map_or("all".to_string(), i64::to_string);
+        tx.execute("DELETE FROM marks WHERE kind = 'words'", [])?;
+        tx.execute("INSERT INTO marks (kind, id) VALUES ('words', ?1)", params![at])?;
+        tx.commit()?;
+        if !done {
+            learn_words(&more);
+        }
+        Ok(())
+    });
+}
+
+/// What `words` is asked for a text: every three letters of it. That also finds
+/// rows that have them in other places, so those are looked at again. `None` for
+/// a text that is too short for it.
+fn letters(needle: &str) -> Option<String> {
+    let all: Vec<char> = needle.chars().collect();
+    if all.len() < 3 || all.contains(&'\0') {
+        return None;
+    }
+    let mut out: Vec<String> = all.windows(3).take(40).map(|w| format!("\"{}\"", w.iter().collect::<String>().replace('"', "\"\""))).collect();
+    out.sort();
+    out.dedup();
+    Some(out.join(" AND "))
 }
 
 fn has_column(c: &Connection, table: &str, column: &str) -> rusqlite::Result<bool> {
@@ -2378,6 +2496,60 @@ CREATE TABLE receipts (
         // A page of results has its reactions.
         store.react(MAYA, "a2", NOOR, "like", 10).unwrap();
         assert_eq!(store.search("café", None, 10).unwrap()[0].reactions.len(), 1);
+    }
+
+    /// With `words` the same is found as without, also for messages from before
+    /// it was there, and after they were changed or taken out.
+    #[test]
+    fn a_quick_search_finds_the_same() {
+        let dir = folder("words");
+        let store = Store::open(&dir).unwrap();
+        let some = ["Gr\u{fc}\u{df}e aus K\u{f6}ln", "GR\u{dc}NE Wiese", "\u{41f}\u{440}\u{438}\u{432}\u{435}\u{442} Maya", "she said \"no no\" twice", "100% sure", "nonono", "a_b", "ab cab", "Hello \u{1f600}\u{1f600}\u{1f600}", "\u{4f60}\u{597d}\u{4e16}\u{754c}"];
+        let all: Vec<Message> = (0..5000).map(|n| said(if n % 3 == 0 { GROUP } else { MAYA }, MAYA, &format!("w{n:05}"), n, &format!("{} {n}", some[n as usize % some.len()]))).collect();
+        store.add(all).unwrap();
+        // As a file of an older app has it.
+        store.db.ask(|c| c.execute_batch("DROP TRIGGER words_new; DROP TRIGGER words_gone; DROP TRIGGER words_changed; DROP TABLE words; DELETE FROM marks WHERE kind = 'words'")).unwrap();
+        drop(store);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let store = Store::open(&dir).unwrap();
+        while store.db.ask(|c| words_from(c)).unwrap().is_some() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        store.add(vec![Message { edited: true, ..said(MAYA, MAYA, "w04999", 4999, "changed to zebra") }]).unwrap();
+        store.add(vec![said(MAYA, MAYA, "new", 9000, "another Zebra, and gr\u{fc}ne")]).unwrap();
+        store.forget(MAYA, "w04990").unwrap();
+        let try_all = |store: &Store| -> Vec<Vec<String>> {
+            let mut out = Vec::new();
+            for what in ["gr\u{fc}", "GR\u{dc}\u{df}E", "\u{43f}\u{440}\u{438}\u{432}\u{435}\u{442}", "no no", "\"no", "0% s", "nono", "a_b", "b cab", "\u{1f600}\u{1f600}\u{1f600}", "\u{4f60}\u{597d}\u{4e16}", "zebra", "499", "AND", "no* OR", "changed to zebra", "ab"] {
+                for chat in [None, Some(MAYA), Some(GROUP)] {
+                    for count in [7, 10_000] {
+                        out.push(store.search(what, chat, count).unwrap().iter().map(|m| m.id.clone()).collect());
+                    }
+                }
+            }
+            out
+        };
+        let quick = try_all(&store);
+        // Without it, every message is looked at.
+        store.db.ask(|c| c.execute("DELETE FROM marks WHERE kind = 'words'", [])).unwrap();
+        assert_eq!(quick, try_all(&store));
+        assert!(quick.iter().filter(|q| !q.is_empty()).count() > 60);
+    }
+
+    #[test]
+    fn what_ends_is_found_without_looking_at_all() {
+        let store = Store::open(&folder("ends")).unwrap();
+        let how: String = store.db.ask(|c| c.query_row("EXPLAIN QUERY PLAN SELECT chat, id FROM messages WHERE expires > 0 AND expires <= ?1", params![5], |r| r.get(3))).unwrap();
+        assert!(how.contains("messages_by_end"), "{how}");
+    }
+
+    #[test]
+    fn what_just_came_counts_once() {
+        let store = Store::open(&folder("news")).unwrap();
+        assert!(store.add_news(said(MAYA, MAYA, "a", 5, "Hi"), true).unwrap());
+        assert!(!store.add_news(said(MAYA, MAYA, "a", 5, "Hi"), true).unwrap());
+        assert!(store.add_news(said(MAYA, MAYA, "b", 6, "Ho"), false).unwrap());
+        assert_eq!(store.chat(MAYA).unwrap().unwrap().unread, 1);
     }
 
     #[test]

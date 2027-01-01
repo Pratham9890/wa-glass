@@ -1297,7 +1297,7 @@ impl Renderer {
             auto: AutoQuality::default(),
             frame_stats: FrameStats::default(),
         };
-        r.add_image(1, 1, &[255; 4], true);
+        r.add_image(1, 1, &[255; 4], true, &[]);
         r
     }
 
@@ -1343,8 +1343,9 @@ impl Renderer {
         device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout, entries: &entries })
     }
 
-    /// Upload an RGBA8 image (not premultiplied).
-    pub fn add_image(&mut self, w: u32, h: u32, rgba: &[u8], mips: bool) -> ImageId {
+    /// Upload an RGBA8 image (not premultiplied). `small` are its smaller
+    /// versions if they are made already, see [`halves`].
+    pub fn add_image(&mut self, w: u32, h: u32, rgba: &[u8], mips: bool, small: &[Vec<u8>]) -> ImageId {
         let empty = rgba.is_empty();
         assert!(empty || rgba.len() == (w * h * 4) as usize, "image data does not match its size");
         let levels = if mips { 32 - w.max(h).max(1).leading_zeros() } else { 1 };
@@ -1362,13 +1363,12 @@ impl Renderer {
             self.write_texture(&t, 0, 0, 0, w, h, 4, rgba);
         }
         // Smaller versions, so scaled down images stay smooth.
-        let (mut lw, mut lh) = (w, h);
-        let mut level: Vec<u8> = Vec::new();
-        for m in 1..if empty { 1 } else { levels } {
-            let src: &[u8] = if m == 1 { rgba } else { &level };
-            let (nw, nh, next) = halve(src, lw, lh);
-            self.write_texture(&t, m, 0, 0, nw, nh, 4, &next);
-            (lw, lh, level) = (nw, nh, next);
+        if levels > 1 && !empty {
+            let made = if small.is_empty() { halves(w, h, rgba) } else { Vec::new() };
+            let all = if small.is_empty() { &made[..] } else { small };
+            for (m, data) in (1..levels).zip(all) {
+                self.write_texture(&t, m, 0, 0, (w >> m).max(1), (h >> m).max(1), 4, data);
+            }
         }
         let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("image"),
@@ -2289,6 +2289,19 @@ impl Renderer {
     }
 }
 
+/// The smaller versions of an image, each half the size of the one before, down
+/// to one pixel. They keep it smooth when it is drawn small.
+pub fn halves(w: u32, h: u32, rgba: &[u8]) -> Vec<Vec<u8>> {
+    let (mut w, mut h) = (w, h);
+    let mut all: Vec<Vec<u8>> = Vec::new();
+    while w.max(h) > 1 {
+        let (nw, nh, next) = halve(all.last().map_or(rgba, |l| l), w, h);
+        (w, h) = (nw, nh);
+        all.push(next);
+    }
+    all
+}
+
 /// Box filtered half size image.
 fn halve(src: &[u8], w: u32, h: u32) -> (u32, u32, Vec<u8>) {
     let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
@@ -2402,6 +2415,9 @@ mod tests {
         let (w, h, px) = halve(&[0, 0, 0, 255, 200, 100, 50, 255], 2, 1);
         assert_eq!((w, h), (1, 1));
         assert_eq!(px, [100, 50, 25, 255]);
+        // As many as the image has sizes, each as large as it is drawn.
+        let all = halves(5, 3, &[9; 5 * 3 * 4]);
+        assert_eq!(all.iter().map(Vec::len).collect::<Vec<_>>(), [2 * 4, 4]);
     }
 
     #[test]
