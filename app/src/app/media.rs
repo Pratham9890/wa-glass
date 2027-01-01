@@ -34,18 +34,23 @@ pub enum Got {
     Saved(Result<PathBuf, String>),
 }
 
+/// A picture that is there.
+struct Shown {
+    level: u8,
+    /// How much memory it takes.
+    bytes: usize,
+}
+
 pub struct Media {
     pub jobs: Jobs<Got>,
     /// Read, and waits for its frame.
     came: VecDeque<Got>,
-    /// How much memory a picture takes.
-    bytes: HashMap<String, usize>,
     /// Width by height of the pictures.
     pub aspect: HashMap<String, f32>,
     /// How good the picture is that was asked for, and the one that is
     /// there: 1 what came with the message, 2 for the chat, 3 for the window.
     asked: HashMap<String, u8>,
-    shown: HashMap<String, u8>,
+    shown: HashMap<String, Shown>,
     /// When it was looked at last.
     pub(super) seen: HashMap<String, f64>,
     /// Asked for at the connection, and how much has come.
@@ -63,7 +68,6 @@ impl Media {
         Self {
             jobs: Jobs::new(ctx),
             came: VecDeque::new(),
-            bytes: HashMap::new(),
             aspect: HashMap::new(),
             asked: HashMap::new(),
             shown: HashMap::new(),
@@ -77,14 +81,13 @@ impl Media {
     /// The picture of this message is there already.
     pub fn have(&mut self, id: &str) {
         self.asked.insert(id.into(), 2);
-        self.shown.insert(id.into(), 2);
+        self.shown.insert(id.into(), Shown { level: 2, bytes: 0 });
     }
     /// It could not be had.
     pub fn lost(&self, id: &str) -> bool {
         self.failed.contains(id)
     }
     pub fn clear(&mut self) {
-        self.bytes.clear();
         self.aspect.clear();
         self.asked.clear();
         self.shown.clear();
@@ -354,13 +357,12 @@ impl Pools {
             match got {
                 Got::Picture { id, size, rgba, small, level } => {
                     // A small one that comes late does not replace a better one.
-                    if self.media.shown.get(&id).is_some_and(|l| *l > level) {
+                    if self.media.shown.get(&id).is_some_and(|s| s.level > level) {
                         continue;
                     }
-                    self.media.shown.insert(id.clone(), level);
+                    self.media.shown.insert(id.clone(), Shown { level, bytes: rgba.len() * 4 / 3 });
                     self.shaped(&id, size.0 as f32 / size.1.max(1) as f32);
                     pixels += size.0 * size.1;
-                    self.media.bytes.insert(id.clone(), rgba.len() * 4 / 3);
                     let picture = ctx.add_image_with(size.0, size.1, rgba, small);
                     if let Some(old) = self.pictures.insert(id, picture) {
                         ctx.remove_image(old);
@@ -392,7 +394,7 @@ impl Pools {
     /// Photos nobody looked at for long go out of the memory. They are read
     /// again when they come into view.
     fn forget_old(&mut self, ctx: &mut Context) {
-        while !self.made_up && (self.pictures.len() > KEPT || self.pictures.keys().filter_map(|id| self.media.bytes.get(id)).sum::<usize>() > ROOM) {
+        while !self.made_up && (self.pictures.len() > KEPT || self.pictures.keys().filter_map(|id| self.media.shown.get(id)).map(|s| s.bytes).sum::<usize>() > ROOM) {
             let old = self.pictures.keys().map(|id| (self.media.seen.get(id).copied().unwrap_or(0.0), id)).min_by(|a, b| a.0.total_cmp(&b.0));
             let Some((_, id)) = old.filter(|o| ctx.time - o.0 > 3.0) else { return };
             let id = id.clone();
@@ -401,7 +403,6 @@ impl Pools {
             }
             self.media.asked.remove(&id);
             self.media.shown.remove(&id);
-            self.media.bytes.remove(&id);
         }
     }
 }

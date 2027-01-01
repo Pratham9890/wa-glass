@@ -437,14 +437,11 @@ impl Store {
     /// Who wrote last in a group, without yourself, each once, `count` at most.
     pub fn recent_senders(&self, chat: &str, count: usize) -> Result<Vec<PersonId>, String> {
         let chat = chat.to_string();
-        self.db.ask(move |c| {
-            let mut q = c.prepare_cached(
-                "SELECT sender FROM messages WHERE chat = ?1 AND own = 0 AND sender <> '' \
-                 GROUP BY sender ORDER BY max(time) DESC, max(id) DESC LIMIT ?2",
-            )?;
-            let rows = q.query_map(params![chat, count as i64], |row| row.get(0))?;
-            rows.collect()
-        })
+        self.db.ask(move |c| senders(c, &chat, count))
+    }
+    /// The same for many groups at once.
+    pub fn recent_senders_of(&self, groups: Vec<PersonId>, count: usize) -> Result<Vec<(PersonId, Vec<PersonId>)>, String> {
+        self.db.ask(move |c| groups.into_iter().map(|g| senders(c, &g, count).map(|who| (g, who))).collect())
     }
     /// Your own messages that never reached the server, the oldest first.
     pub fn waiting(&self) -> Result<Vec<Message>, String> {
@@ -1714,6 +1711,15 @@ fn letters(needle: &str) -> Option<String> {
     Some(out.join(" AND "))
 }
 
+fn senders(c: &Connection, chat: &str, count: usize) -> rusqlite::Result<Vec<PersonId>> {
+    let mut q = c.prepare_cached(
+        "SELECT sender FROM messages WHERE chat = ?1 AND own = 0 AND sender <> '' \
+         GROUP BY sender ORDER BY max(time) DESC, max(id) DESC LIMIT ?2",
+    )?;
+    let rows = q.query_map(params![chat, count as i64], |row| row.get(0))?;
+    rows.collect()
+}
+
 fn has_column(c: &Connection, table: &str, column: &str) -> rusqlite::Result<bool> {
     let mut q = c.prepare(&format!("PRAGMA table_info({table})"))?;
     let mut rows = q.query([])?;
@@ -1911,6 +1917,7 @@ mod tests {
             .unwrap();
         assert_eq!(store.recent_senders(GROUP, 5).unwrap(), vec![MAYA.to_string(), NOOR.to_string()]);
         assert_eq!(store.recent_senders(GROUP, 1).unwrap(), vec![MAYA.to_string()]);
+        assert_eq!(store.recent_senders_of(vec![GROUP.into()], 1).unwrap(), vec![(GROUP.to_string(), vec![MAYA.to_string()])]);
     }
 
     #[test]

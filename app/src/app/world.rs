@@ -2,15 +2,14 @@
 //! chats from the disk into the window. Nothing here waits, everything slow
 //! runs beside the window and comes back later.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use glass_kit::prelude::*;
-use glass_kit::{image, win};
+use glass_kit::{image, scan, win};
 
 use super::talk::{Chat, Have, Line, Older};
 use super::{Pools, people};
@@ -45,7 +44,7 @@ pub enum Back {
     Senders { key: String, all: Vec<(PersonId, Vec<PersonId>)> },
     Messages { key: String, chat: PersonId, list: Vec<Message>, older: bool, pins: Vec<Message> },
     Unread { key: String, count: u32 },
-    Face { key: String, id: PersonId, size: (u32, u32), rgba: Vec<u8>, small: Vec<Vec<u8>> },
+    Face(Face),
     /// Messages for the panel at the side.
     Hits { key: String, what: super::list::What, list: Vec<Message> },
     Stickers { key: String, list: Vec<Message> },
@@ -53,6 +52,16 @@ pub enum Back {
     Rooms { key: String, list: Vec<Room> },
     Large { key: String, chat: PersonId, list: Vec<Message> },
     Problem(String),
+}
+
+/// The picture of somebody, ready for the graphics card.
+pub struct Face {
+    key: String,
+    id: PersonId,
+    size: (u32, u32),
+    rgba: Vec<u8>,
+    /// Its smaller versions.
+    small: Vec<Vec<u8>>,
 }
 
 /// Incremental badge delta while the window is asleep. A read receipt
@@ -132,7 +141,7 @@ pub struct Office {
     /// Came before that, and goes into the chats a few at a time.
     due: VecDeque<(String, News)>,
     /// Pictures of people that wait for the next frame.
-    faces: VecDeque<Back>,
+    faces: VecDeque<Face>,
     pending: Pending,
 }
 
@@ -199,12 +208,12 @@ fn open_all(folder: &std::path::Path) -> Opened {
         .filter(|key| folder.join(key).join("messages.db").exists() || folder.join(key).join("session.db").exists())
         .collect();
     keys.sort();
-    keys.into_iter()
-        .map(|key| {
-            let store = open_store(&folder.join(&key));
-            (key, store)
-        })
-        .collect()
+    // Each has its own file: together they take as long as the slowest.
+    std::thread::scope(|s| {
+        let all: Vec<_> = keys.iter().map(|key| s.spawn(move || open_store(&folder.join(key)))).collect();
+        let stores: Vec<_> = all.into_iter().map(|t| t.join().unwrap_or_else(|_| Err("The messages can't be opened".into()))).collect();
+        keys.iter().cloned().zip(stores).collect()
+    })
 }
 
 fn open_store(folder: &std::path::Path) -> Result<Store, String> {
@@ -224,7 +233,7 @@ impl Pools {
         let folder = accounts(shell);
         let early = EARLY.lock().unwrap().take().and_then(|t| t.join().ok());
         for (key, store) in early.unwrap_or_else(|| open_all(&folder)) {
-            self.open_account(shell, key, Some(store));
+            self.open_account(shell, key, store);
         }
         if self.office.all.is_empty() {
             self.add_account(ctx, shell);
@@ -238,10 +247,9 @@ impl Pools {
         }
     }
 
-    /// `early`: its messages, if they were opened before the window.
-    fn open_account(&mut self, shell: &mut Shell, key: String, early: Option<Result<Store, String>>) {
+    fn open_account(&mut self, shell: &mut Shell, key: String, store: Result<Store, String>) {
         let folder = accounts(shell).join(&key);
-        let store = match early.unwrap_or_else(|| open_store(&folder)) {
+        let store = match store {
             Ok(s) => s,
             Err(e) => {
                 shell.say(e);
@@ -267,7 +275,8 @@ impl Pools {
             return self.switch(ctx, shell, &key);
         }
         let key = format!("account-{}", super::talk::now() / 1000);
-        self.open_account(shell, key.clone(), None);
+        let store = open_store(&accounts(shell).join(&key));
+        self.open_account(shell, key.clone(), store);
         if self.office.all.len() == 1 {
             self.office.now = 0;
             self.load_world();
@@ -444,22 +453,10 @@ impl Pools {
             let faces: Vec<(PersonId, PathBuf)> = people.iter().filter_map(|p| Some((p.id.clone(), p.face.clone()?))).collect();
             let groups: Vec<PersonId> = chats.iter().filter(|c| c.group).map(|c| c.id.clone()).collect();
             tell.send(Back::World { key: key.clone(), chats, people });
-            let all = groups.into_iter().filter_map(|g| store.recent_senders(&g, 3).ok().map(|who| (g, who))).collect();
+            let all = store.recent_senders_of(groups, 3).unwrap_or_default();
             tell.send(Back::Senders { key: key.clone(), all });
-            // A few at a time, so they are there sooner.
-            let (next, faces, key) = (&AtomicUsize::new(0), &faces, &key);
-            std::thread::scope(|s| {
-                for _ in 0..std::thread::available_parallelism().map_or(1, |n| n.get() / 2).clamp(1, 4) {
-                    let tell = tell.clone();
-                    s.spawn(move || {
-                        while let Some((id, file)) = faces.get(next.fetch_add(1, Relaxed)) {
-                            if !read_face(&tell, key, id.clone(), file) {
-                                return;
-                            }
-                        }
-                    });
-                }
-            });
+            // Several at a time, so they are there sooner.
+            scan::in_order(&faces, |(id, file)| read_face(&key, id, file), |_, face| face.is_none_or(|f| tell.send(Back::Face(f))));
         });
     }
 
@@ -719,11 +716,9 @@ impl Pools {
         }
         let backs = self.office.back.done();
         // What is read from the disk may have these in it: they go first.
-        if backs.iter().any(|b| matches!(b, Back::World { .. } | Back::Messages { .. } | Back::Unread { .. })) {
+        if backs.iter().any(|b| matches!(b, Back::World { key, .. } | Back::Messages { key, .. } if *key == self.office.key())) {
             self.take_held(ctx, shell, None);
         }
-        let (faces, backs): (Vec<_>, Vec<_>) = backs.into_iter().partition(|b| matches!(b, Back::Face { .. }));
-        self.office.faces.extend(faces);
         for back in backs {
             let here = self.office.key();
             match back {
@@ -744,6 +739,7 @@ impl Pools {
                         self.got_messages(k, list, older, ctx.time);
                     }
                 }
+                Back::Face(f) => self.office.faces.push_back(f),
                 Back::Unread { key, count } => {
                     if let Some(a) = self.office.all.iter_mut().find(|a| a.info.key == key) {
                         a.info.unread = count;
@@ -763,18 +759,21 @@ impl Pools {
             }
             ctx.request_repaint();
         }
-        // One face is drawn into many places: only a few in every frame.
-        let start = Instant::now();
-        while start.elapsed() < AT_ONCE && let Some(Back::Face { key, id, size, rgba, small }) = self.office.faces.pop_front() {
+        // Only a few faces in every frame, and then the chats once for all of them.
+        let (start, mut new) = (Instant::now(), HashSet::new());
+        while start.elapsed() < AT_ONCE && let Some(f) = self.office.faces.pop_front() {
             ctx.request_repaint();
-            if key != self.office.key() {
+            if f.key != self.office.key() {
                 continue;
             }
-            let image = ctx.add_image_with(size.0, size.1, rgba, small);
-            if let Some(old) = self.images.insert(id.clone(), image) {
+            let image = ctx.add_image_with(f.size.0, f.size.1, f.rgba, f.small);
+            if let Some(old) = self.images.insert(f.id.clone(), image) {
                 ctx.remove_image(old);
             }
-            self.refresh_all(&id);
+            new.insert(f.id);
+        }
+        if !new.is_empty() {
+            self.refresh_all(&new);
         }
         self.listen(shell);
         self.office.pending = Pending::default();
@@ -828,10 +827,11 @@ impl Pools {
         }
     }
 
-    fn refresh_all(&mut self, id: &str) {
+    /// Every chat that shows one of these people.
+    fn refresh_all(&mut self, who: &HashSet<PersonId>) {
         for k in 0..self.chats.len() {
             let c = &self.chats[k];
-            if c.row.id == id || (c.group() && (c.messages.iter().any(|m| m.sender == id) || c.senders.iter().chain(&c.members).any(|w| w == id))) {
+            if who.contains(&c.row.id) || (c.group() && (c.messages.iter().any(|m| who.contains(&m.sender)) || c.senders.iter().chain(&c.members).any(|w| who.contains(w)))) {
                 self.refresh(k);
             }
         }
@@ -963,11 +963,13 @@ impl Pools {
                 if let Some(file) = p.face.clone() {
                     let (key, id) = (self.office.key(), id.clone());
                     self.office.back.run_with(move |tell| {
-                        read_face(tell, &key, id, &file);
+                        if let Some(f) = read_face(&key, &id, &file) {
+                            tell.send(Back::Face(f));
+                        }
                     });
                 }
                 self.people.insert(id.clone(), p);
-                self.refresh_all(&id);
+                self.refresh_all(&HashSet::from([id]));
             }
             News::Chat(row) if here => match self.chat_of(&row.id) {
                 Some(k) => {
@@ -1235,12 +1237,11 @@ impl Pools {
     }
 }
 
-/// Reads a picture of somebody. Returns whether the window still listens.
-fn read_face(tell: &glass_kit::jobs::Tell<Back>, key: &str, id: PersonId, file: &std::path::Path) -> bool {
-    let Ok(data) = std::fs::read(file) else { return true };
-    let Ok(i) = image::load_from_memory(&data) else { return true };
-    let i = i.thumbnail_exact(192, 192).to_rgba8();
-    tell.send(Back::Face { key: key.into(), id, size: (i.width(), i.height()), small: glass_kit::rust_glass::halves(i.width(), i.height(), &i), rgba: i.into_raw() })
+/// Reads the picture of somebody.
+fn read_face(key: &str, id: &str, file: &std::path::Path) -> Option<Face> {
+    let i = image::load_from_memory(&std::fs::read(file).ok()?).ok()?.thumbnail_exact(192, 192).to_rgba8();
+    let size = i.dimensions();
+    Some(Face { key: key.into(), id: id.into(), size, small: glass_kit::rust_glass::halves(size.0, size.1, &i), rgba: i.into_raw() })
 }
 
 #[cfg(test)]

@@ -329,7 +329,7 @@ impl GlassApp for Pools {
     fn opening(folder: &std::path::Path) -> bool {
         let opens = crate::update::opening(folder);
         // With made-up people the real ones are not touched.
-        if opens && !std::env::args().skip(1).any(|a| ["--play", "--aside", "--long", "--made-up"].contains(&a.as_str())) {
+        if opens && !crate::update::made_up() {
             world::open_early(folder);
         }
         opens
@@ -348,7 +348,7 @@ impl GlassApp for Pools {
         // `--play` starts the show at once, to measure how fast it runs, and
         // `--long` does that with a long chat.
         let play = asked("--play");
-        let made_up = shell.testing || play || asked("--aside") || asked("--long") || asked("--made-up");
+        let made_up = shell.testing || crate::update::made_up();
         // Only the made-up chats show these pictures.
         let pictures: [&[u8]; 4] = [
             include_bytes!("../art/demo/scene1.png"),
@@ -356,7 +356,8 @@ impl GlassApp for Pools {
             include_bytes!("../art/demo/scene3.png"),
             include_bytes!("../art/demo/scene4.png"),
         ];
-        let scenes: Vec<ImageId> = pictures.iter().filter(|_| made_up).map(|p| {
+        let pictures = if made_up { &pictures[..] } else { &[] };
+        let scenes: Vec<ImageId> = pictures.iter().map(|p| {
             let i = glass_kit::image::load_from_memory(p).expect("a picture of the app").to_rgba8();
             ctx.add_image(i.width(), i.height(), i.into_raw())
         }).collect();

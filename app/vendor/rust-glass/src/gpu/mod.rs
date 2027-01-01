@@ -445,6 +445,11 @@ impl Changes {
     }
 }
 
+/// The hash of a tile after `item` was drawn on it.
+fn on_top(tile: u64, item: u64) -> u64 {
+    (tile.rotate_left(7) ^ item).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+}
+
 /// Adds `r` to areas that stay apart: what it touches becomes one with it.
 fn add_area(list: &mut Vec<Px>, r: Px) {
     let mut r = r;
@@ -460,6 +465,16 @@ fn few_areas(list: &mut Vec<Px>, screen: &Px) {
     let all = std::mem::take(list);
     for r in all {
         add_area(list, r.align(PAD as f32));
+    }
+    // To compare all with each other takes long for very many: first each of
+    // the last ones goes to the one it costs the least with.
+    while list.len() > 32
+        && let Some(r) = list.pop()
+    {
+        let more = |o: &Px| o.union(&r).area() - o.area();
+        let near = (0..list.len()).min_by(|a, b| more(&list[*a]).total_cmp(&more(&list[*b]))).unwrap_or(0);
+        let o = list.swap_remove(near);
+        add_area(list, o.union(&r));
     }
     loop {
         let mut best: Option<(f32, usize, usize)> = None;
@@ -532,7 +547,7 @@ impl Damage {
         let (x0, y0, x1, y1) = self.span(r);
         for y in y0..y1 {
             for t in &mut self.tiles[y * self.w + x0..y * self.w + x1] {
-                *t = (t.rotate_left(7) ^ item).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+                *t = on_top(*t, item);
             }
         }
     }
@@ -557,7 +572,7 @@ impl Damage {
                 let (fx, fy) = (x as f32 * DAMAGE_TILE, y as f32 * DAMAGE_TILE);
                 let part = Px { x0: fx, y0: fy, x1: fx + DAMAGE_TILE, y1: fy + DAMAGE_TILE }.intersect(r);
                 let t = &mut self.tiles[y * self.w + x];
-                *t = (t.rotate_left(7) ^ item ^ changes.seen(s, &part)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+                *t = on_top(*t, item ^ changes.seen(s, &part));
             }
         }
     }
@@ -1364,8 +1379,13 @@ impl Renderer {
         }
         // Smaller versions, so scaled down images stay smooth.
         if levels > 1 && !empty {
-            let made = if small.is_empty() { halves(w, h, rgba) } else { Vec::new() };
-            let all = if small.is_empty() { &made[..] } else { small };
+            let made;
+            let all = if small.is_empty() {
+                made = halves(w, h, rgba);
+                &made[..]
+            } else {
+                small
+            };
             for (m, data) in (1..levels).zip(all) {
                 self.write_texture(&t, m, 0, 0, (w >> m).max(1), (h >> m).max(1), 4, data);
             }
@@ -1382,6 +1402,16 @@ impl Renderer {
         self.next_image += 1;
         self.images.insert(id, (t, group));
         ImageId(id)
+    }
+
+    /// The next thing drawn is a shape. `mode`: 1 if the last one was, 2 after glass.
+    fn use_shapes(&self, rp: &mut wgpu::RenderPass, mode: &mut u8) {
+        if *mode != 1 {
+            *mode = 1;
+            rp.set_pipeline(&self.shape_pipe);
+            rp.set_bind_group(0, &self.shape_group, &[]);
+            rp.set_bind_group(1, &self.atlas_group, &[]);
+        }
     }
 
     /// Replaces the pixels of one part of an image.
@@ -2162,22 +2192,14 @@ impl Renderer {
                 if let (0, Some(c)) = (pi, clear)
                     && let Some((_, g)) = self.images.get(&0)
                 {
-                    mode = 1;
-                    rp.set_pipeline(&self.shape_pipe);
-                    rp.set_bind_group(0, &self.shape_group, &[]);
-                    rp.set_bind_group(1, &self.atlas_group, &[]);
+                    self.use_shapes(&mut rp, &mut mode);
                     rp.set_bind_group(2, g, &[]);
                     rp.draw(0..4, c..c + 1);
                 }
                 for item in &p.items {
                     match *item {
                         Item::Shapes { start, end, image } => {
-                            if mode != 1 {
-                                mode = 1;
-                                rp.set_pipeline(&self.shape_pipe);
-                                rp.set_bind_group(0, &self.shape_group, &[]);
-                                rp.set_bind_group(1, &self.atlas_group, &[]);
-                            }
+                            self.use_shapes(&mut rp, &mut mode);
                             let img = self.images.get(&image.0).or_else(|| self.images.get(&0));
                             if let Some((_, g)) = img {
                                 rp.set_bind_group(2, g, &[]);
@@ -2193,14 +2215,9 @@ impl Renderer {
                             }
                             let half = half_shapes[index as usize];
                             if half != u32::MAX {
-                                if mode != 1 {
-                                    rp.set_pipeline(&self.shape_pipe);
-                                    rp.set_bind_group(0, &self.shape_group, &[]);
-                                    rp.set_bind_group(1, &self.atlas_group, &[]);
-                                }
+                                self.use_shapes(&mut rp, &mut mode);
                                 rp.set_bind_group(2, &t.half_group, &[]);
                                 rp.draw(0..4, half..half + 1);
-                                mode = 1;
                             }
                             if mode != 2 {
                                 mode = 2;
@@ -2310,14 +2327,16 @@ pub fn halves(w: u32, h: u32, rgba: &[u8]) -> Vec<Vec<u8>> {
 /// Box filtered half size image.
 fn halve(src: &[u8], w: u32, h: u32) -> (u32, u32, Vec<u8>) {
     let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
-    let mut out = Vec::with_capacity((nw * nh * 4) as usize);
-    for y in 0..nh {
-        for x in 0..nw {
-            let (x0, y0) = ((x * 2).min(w - 1), (y * 2).min(h - 1));
-            let (x1, y1) = ((x0 + 1).min(w - 1), (y0 + 1).min(h - 1));
+    let (right, low, row) = (w as usize - 1, h as usize - 1, w as usize * 4);
+    let mut out = vec![0; (nw * nh * 4) as usize];
+    for (y, line) in out.chunks_exact_mut(nw as usize * 4).enumerate() {
+        let a = &src[(y * 2).min(low) * row..][..row];
+        let b = &src[(y * 2 + 1).min(low) * row..][..row];
+        for (x, px) in line.chunks_exact_mut(4).enumerate() {
+            let (l, r) = ((x * 2).min(right) * 4, (x * 2 + 1).min(right) * 4);
             for c in 0..4 {
-                let at = |x: u32, y: u32| src[((y * w + x) * 4 + c) as usize] as u32;
-                out.push(((at(x0, y0) + at(x1, y0) + at(x0, y1) + at(x1, y1) + 2) / 4) as u8);
+                let sum = a[l + c] as u32 + a[r + c] as u32 + b[l + c] as u32 + b[r + c] as u32;
+                px[c] = ((sum + 2) / 4) as u8;
             }
         }
     }
@@ -2421,6 +2440,9 @@ mod tests {
         assert_eq!((w, h), (1, 1));
         assert_eq!(px, [100, 50, 25, 255]);
         // As many as the image has sizes, each as large as it is drawn.
+        let gray = |all: &[u8]| -> Vec<u8> { all.iter().flat_map(|v| [*v, *v, *v, 255]).collect() };
+        assert_eq!(halve(&gray(&[0, 100, 50, 50, 100, 200, 50, 50]), 4, 2).2, gray(&[100, 50]));
+        assert_eq!(halve(&gray(&[0, 10, 90]), 3, 1).2, gray(&[5]));
         let all = halves(5, 3, &[9; 5 * 3 * 4]);
         assert_eq!(all.iter().map(Vec::len).collect::<Vec<_>>(), [2 * 4, 4]);
     }
