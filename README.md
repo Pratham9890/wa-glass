@@ -6,7 +6,7 @@
 
 An unofficial Windows client for WhatsApp. Keep conversations beside your work, pull two chats together, or tuck everything into the edge of the screen.
 
-[**Download portable**](https://github.com/Pratham9890/wa-glass/releases/download/v1.0.0/WA-Glass-1.0.0-portable-windows-x64.zip) · [**Install for Windows**](https://github.com/Pratham9890/wa-glass/releases/download/v1.0.0/WA-Glass-1.0.0-Setup-x64.exe)
+[**Download portable**](https://github.com/Pratham9890/wa-glass/releases/download/v1.1.0/WA-Glass-1.1.0-portable-windows-x64.zip) · [**Install for Windows**](https://github.com/Pratham9890/wa-glass/releases/download/v1.1.0/WA-Glass-1.1.0-Setup-x64.exe)
 
 [![WA Glass in use: a chat, a video call, the glass controls and two chats floating over other apps](docs/media/preview.webp)](docs/media/wa-glass.mp4)
 
@@ -139,7 +139,7 @@ Watch status posts, answer them or share your own. Follow channels. Manage group
 | **Left, Right** | The next photo |
 | **Esc** | Go back |
 
-All pictures and the video use sample accounts. They show the newest source, so some details differ from version 1.0.0. See [what is new](app/CHANGELOG.md).
+All pictures and the video use sample accounts. See [what is new](app/CHANGELOG.md).
 
 ## Get started
 
@@ -149,7 +149,7 @@ Use **64-bit Windows 10 version 2004 or newer, or Windows 11**. WA Glass is an i
 | --- | --- | --- |
 | Portable | Extract the whole ZIP to a writable folder. Keep `portable.marker` beside `wa-glass.exe` and run the EXE. | `Data\` next to the EXE |
 | Installer | Run Setup for your Windows account. Open WA Glass from Start or the optional desktop shortcut. | `%LOCALAPPDATA%\WA Glass` |
-| Standalone | Run [wa-glass.exe](https://github.com/Pratham9890/wa-glass/releases/download/v1.0.0/wa-glass.exe) without a marker. | Same as the installer |
+| Standalone | Run [wa-glass.exe](https://github.com/Pratham9890/wa-glass/releases/download/v1.1.0/wa-glass.exe) without a marker. | Same as the installer |
 
 1. Open WhatsApp on your phone and go to **Linked devices → Link a device**.
 2. Scan the QR code on the PC. Alternatively, choose **Use a phone number instead** on the PC and enter the displayed code on your phone.
