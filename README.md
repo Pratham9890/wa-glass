@@ -8,63 +8,138 @@ An unofficial Windows client for WhatsApp. Keep conversations beside your work, 
 
 [**Download portable**](https://github.com/Pratham9890/wa-glass/releases/download/v1.0.0/WA-Glass-1.0.0-portable-windows-x64.zip) · [**Install for Windows**](https://github.com/Pratham9890/wa-glass/releases/download/v1.0.0/WA-Glass-1.0.0-Setup-x64.exe)
 
-![Maya’s conversation open among contact bubbles in the main window](docs/media/chat.png)
+[![WA Glass in use: a chat, a video call, the glass controls and two chats floating over other apps](docs/media/preview.webp)](docs/media/wa-glass.mp4)
+
+[**Watch the full video with sound**](docs/media/wa-glass.mp4) (1:46)
 
 </div>
 
-## Keep a chat within reach
+## Your chats, out of the way
 
-Choose **Move to the side of the screen**. Press **Ctrl + Alt + W** to toggle the strip. Drag a chat out to float it over another app, then snap a second conversation alongside it. Minimize to the notch and bring the chats back where you left them. Messages that arrive while tucked away stay unread.
+Press **Ctrl + Alt + W** or **Move to the side of the screen** and WA Glass becomes a strip at the edge of the screen. Drag a chat out to float it over another app, then push a second one against it and they stay together. Minimize the strip and it waits as a small notch. Messages that arrive meanwhile stay unread.
 
-![Two floating conversations beside the contact strip](docs/media/side.png)
+| Chats at the side | Two chats together |
+| --- | --- |
+| ![A chat floating beside the strip of contacts](docs/media/side.jpg) | ![Two chats side by side over a browser and an editor](docs/media/two-chats.jpg) |
 
-Side mode stays out of the taskbar and Alt+Tab. Use the notch, shortcut or tray icon to get back in. During a call, the top notch keeps mute and hang-up within reach.
+## Everyday chatting
 
-## Send a file to more than one chat
+Reply, react, edit, star, pin, forward and schedule messages. Send photos, videos, files, voice messages, round videos, stickers and polls. Draw or write on a photo before it goes out.
 
-Drag a file to the edge and drop it on a contact to open a preview. Select the recipient to search all chats, add people or remove the original selection. Add a caption or another file. **Nothing goes out until you press Send.**
+| | |
+| --- | --- |
+| ![A chat while the other person types](docs/media/chat.jpg) | ![Reactions above a message](docs/media/reactions.jpg) |
+| ![A photo opened from a chat](docs/media/photo.jpg) | ![Messages found by a search](docs/media/search.jpg) |
 
 <details>
-<summary>See the file preview and photo viewer</summary>
+<summary>More: three chats at once, polls, stickers, photo editing and forwarding</summary>
 
-![Two files with a caption and two recipients](docs/media/share.png)
-![A photo open next to a floating chat](docs/media/photo.png)
+![Three chats open in one window](docs/media/app-three-chats.jpg)
+![A poll in a group](docs/media/app-poll.jpg)
+![A sticker pack](docs/media/app-stickers.jpg)
+![Text and lines on a photo before it is sent](docs/media/app-edit-photo.jpg)
+![Three messages forwarded to two chats](docs/media/app-forward.jpg)
 
 </details>
 
-## Calls and Status
+## Calls
 
-| Calls | Status |
+Voice and video calls, one to one or in a group. The call window takes the shape of the video. Make it small and the call stays at the top of the screen, with mute and hang-up in reach.
+
+| Video call | The same call, out of the way |
 | --- | --- |
-| ![Recent calls and contacts](docs/media/calls.png) | ![Status updates from sample contacts](docs/media/status.png) |
-| Hover over a contact for voice and video actions. Missed calls appear in red. | Browse updates, reply to a post or share your own. |
+| ![A video call over a chat](docs/media/video-call.jpg) | ![The call at the top of the screen over other apps](docs/media/call-notch.jpg) |
 
-One-to-one video calls adapt to the connection. Enable HD for up to 720p the next time the camera starts. Actual quality depends on the camera, network and other device. Group calls use a separate quality policy.
+Turn on HD for up to 720p in one-to-one calls. What you get depends on the camera, the network and the other device.
 
 <details>
-<summary>See a sample video call with quality details</summary>
+<summary>More: group calls and the list of calls</summary>
 
-![Sample video call with call statistics](docs/media/video.png)
+![A group call with three people](docs/media/app-group-call.jpg)
+![Recent calls](docs/media/app-calls.jpg)
+
+</details>
+
+## Send a file to several chats
+
+Drag a file to the edge of the screen and drop it on a contact. Add a caption, more files or more people. **Nothing goes out until you press Send.**
+
+| Drop it on a contact | Add more people |
+| --- | --- |
+| ![A photo with a field for a caption](docs/media/share.jpg) | ![Choosing more chats to send to](docs/media/send-to.jpg) |
+
+## Status, channels and groups
+
+Watch status posts, answer them or share your own. Follow channels. Manage groups: people, permissions, invite links and requests to join.
+
+![A status post with a field to reply](docs/media/status.jpg)
+
+<details>
+<summary>More: a channel and the page of a group</summary>
+
+![A channel with a poll](docs/media/app-channel.jpg)
+![The page of a group](docs/media/app-group-info.jpg)
 
 </details>
 
 ## Make it yours
 
-- **Appearance** ? Change the chat wallpaper, text size and colors. Adjust the glass blur, brightness and shadows separately.
-
-- **Sound** — Open Settings → What reaches you → App sounds. Preview 43 cues and set the volume or mute each one. Gaming mode can quiet interactions while allowing incoming alerts.
-- **Chats** — Search messages, pin conversations, react, edit, star, schedule messages and send voice notes, polls and media.
-- **Accounts and privacy** — Switch accounts, lock chats and control notification previews. Saved crash reports redact private message text.
+| Colors and wallpaper | The glass itself |
+| --- | --- |
+| ![Choosing a color for your messages](docs/media/colors.jpg) | ![Controls for blur, edges, brightness and shadow](docs/media/glass.jpg) |
 
 <details>
-<summary>See the glass and sound controls</summary>
+<summary><b>A guide to the settings</b></summary>
 
-![Glass controls](docs/media/glass.png)
-![Individual previews, switches and volume sliders](docs/media/sounds.png)
+![The settings](docs/media/settings.jpg)
+
+**Who sees you** — Drag your picture, last seen, status and more between nobody, your contacts and everyone. The closer to you, the fewer people see it.
+
+![Privacy settings](docs/media/app-privacy.jpg)
+
+**What reaches you** — Push what you don't want to hear about under water. Message previews, staying in the tray and starting with Windows are here too.
+
+![Notification settings](docs/media/app-notifications.jpg)
+
+**App sounds** — Listen to every sound, set its volume or turn it off. Gaming mode quiets the small ones and keeps notifications.
+
+![App sounds](docs/media/app-sounds.jpg)
+
+**How chats look** — Color, wallpaper, text size, and whether Enter sends.
+
+**What this PC keeps** — See how much space your chats take, delete files, and choose what is downloaded by itself. Your messages stay.
+
+**Password** — Lock the app, or only some chats.
+
+![The app while it is locked](docs/media/app-locked.jpg)
+
+**Devices** — Choose and test the microphone, speaker and camera.
+
+**Keys and updates** — All shortcuts, updates, what is new, and going back to an older version.
+
+**Accounts** — Use several accounts and switch between them.
+
+![Two accounts](docs/media/app-accounts.jpg)
 
 </details>
 
-All screenshots use sample accounts.
+## Shortcuts
+
+| Keys | What they do |
+| --- | --- |
+| **Ctrl + Alt + W** | Show or hide the strip at the side, from any app |
+| **Ctrl + D** | To the side, and back to the window |
+| **Ctrl + F** | Search |
+| **Ctrl + N** | New chat |
+| **Ctrl + ,** | Settings |
+| **Ctrl + Tab** | Next open chat |
+| **Ctrl + W** | Close the chat |
+| **Ctrl + V** | Paste text, pictures or files |
+| **Up** | Edit your last message |
+| **Left, Right** | The next photo |
+| **Esc** | Go back |
+
+All pictures and the video use sample accounts. They show the newest source, so some details differ from version 1.0.0. See [what is new](app/CHANGELOG.md).
 
 ## Get started
 
@@ -108,7 +183,7 @@ cargo +stable build --locked --release --bin wa-glass
 To run the same unit tests as CI and package a portable ZIP in a new directory, use
 
 ```powershell
-cargo +stable test --locked --release --workspace --exclude rust-glass --lib --bins
+cargo +stable test --locked --release --workspace --exclude rust-glass --lib --bins --test page
 .\portable.ps1 -Exe target\release\wa-glass.exe -Out portable
 ```
 
