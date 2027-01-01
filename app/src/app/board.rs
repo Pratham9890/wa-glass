@@ -810,9 +810,10 @@ impl Pools {
             ui.painter().gradient(low, 0.0, Color::black(0.0), Color::black(0.62), vec2(0.0, 1.0));
         }
         // How long each post takes, and how much of it is over.
-        let side = (corner * 0.6).max(16.0);
-        super::viewer::parts(&mut ui.painter(), r.min + vec2(side, 8.0), r.width() - side * 2.0, count, n, part);
+        // It starts beside the face, which would hide the first ones.
         let x = r.min.x + HEAD_AT + HEAD * 0.5 + 12.0;
+        let end = r.max.x - (corner * 0.6).max(16.0);
+        super::viewer::parts(&mut ui.painter(), vec2(x, r.min.y + 8.0), (end - x).max(20.0), count, n, part);
         let a = fit(ui, name, &TextStyle::new(15.5).weight(Weight::Semibold), r.max.x - 84.0 - x);
         let b = ui.layout_text(&super::viewer::when(m, if focus { self.look.left() } else { None }), &TextStyle::new(12.5));
         ui.painter().text(vec2(x, r.min.y + 17.0), &a, Color::WHITE);
