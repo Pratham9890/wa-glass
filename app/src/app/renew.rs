@@ -231,7 +231,7 @@ impl Pools {
         let short = !self.shown.open.is_empty();
         let end = shell.buttons_at();
         let wide = if short { 48.0 } else { 148.0 };
-        let r = Rect::from_min_size(vec2(end.min.x - 10.0 - wide, end.min.y), vec2(wide + 8.0, end.height()));
+        let r = Rect::from_min_size(vec2(end.min.x - 10.0 - wide, end.min.y + if short { 0.0 } else { 2.0 }), vec2(wide + 8.0, end.height()));
         let old = ctx.fade;
         ctx.fade *= t;
         let layer = ctx.layer(id, Order::Bar);

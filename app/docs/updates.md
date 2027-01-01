@@ -28,7 +28,7 @@ keep their meaning in every later version.
 ## When data is kept in another way
 
 - A new column: a line in `ADDED_COLUMNS` in `src/store.rs`. Older versions don't mind it.
-- Anything else in `messages.db`: raise `VERSION` in `src/store.rs` and add a `Step`, with the way `up` and the way `down`. People
+- Anything else in `messages.db`: raise `VERSION` in `src/store.rs`, make the change in `SCHEMA`, and add a `Step` with the way `up` and the way `down`. People
   skip versions, so never change or remove a step that was released.
 - Files and settings: change them in `bring` in `src/update.rs`, and only so that the old ones stay until the app has started.
 - A newer `whatsapp-rust`: a test fails until somebody has looked at whether it changes its tables. If so, raise `LOGIN` in

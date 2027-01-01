@@ -409,7 +409,7 @@ impl Pools {
             return false;
         }
         for (n, (key, what)) in KEYS.into_iter().enumerate() {
-            let at = b.at(if n < 6 { 64.0 } else { 356.0 }, 88.0 + 28.0 * (n % 6) as f32);
+            let at = b.at(if n < 6 { 64.0 } else { 356.0 }, 97.0 + 26.5 * (n % 6) as f32);
             let l = b.ctx.text.layout(key, &TextStyle::new(b.size(12.0)).weight(Weight::Semibold));
             let cap = Rect::from_min_size(at - vec2(0.0, b.size(11.0)), vec2(l.size.x + 18.0, b.size(22.0)));
             b.paint().fill(cap, 9.0, Color::white(0.15));

@@ -13,7 +13,8 @@ use rusqlite::{Connection, OptionalExtension, Row, named_params, params, params_
 use crate::model::*;
 
 /// A new column only needs a line in `ADDED_COLUMNS`. For everything else raise
-/// this by one and write the way there into `STEPS`. People come from any older
+/// this by one, write the way there into `STEPS`, and make the same change in
+/// `SCHEMA`, which new files begin with. People come from any older
 /// version at once, so a step that was released is never changed or removed.
 /// An update tries this on the real files before it counts, see `update.rs`.
 /// The way down is for people who go back to an older version of the app.
