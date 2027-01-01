@@ -42,6 +42,9 @@ fn cluster(photo: bool, (people, more): (usize, usize), s: f32, one: f32) -> Vec
         out.push((What::More, vec2(0.33, 0.28) * s, 0.145 * s * count, 0.25 * s * count));
     } else {
         let wide = if people > 0 { smoothstep(84.0, 96.0, s) * (1.0 - one) } else { 0.0 };
+        // Without the people the number counts them too, so it is there even if
+        // nobody else is in the group.
+        let count = if more > 0 { count } else if people > 0 { smoothstep(60.0, 70.0, s) * (1.0 - one) * (1.0 - wide) } else { 0.0 };
         let blend = |alone: f32, number: f32, all: f32| lerp(lerp(alone, number, count), all, wide) * s;
         let mid = vec2(blend(0.0, -0.05, 0.0), blend(0.0, -0.05, -0.127));
         out.push((What::Photo, mid, blend(0.5, 0.43, 0.373), blend(0.906, 0.78, 0.667)));
@@ -211,6 +214,9 @@ impl Pools {
         if chat.group() {
             let crowd = chat.crowd();
             let drops = cluster(chat.photo.is_some(), crowd, s, smoothstep(0.1, 0.6, b.opened()));
+            // Everybody who is not seen on it.
+            let faces = drops.iter().any(|d| matches!(d.0, What::Person(_)));
+            let rest = crowd.1 + if faces { 0 } else { crowd.0 };
             for (what, o, _, size) in drops.into_iter().rev() {
                 match what {
                     What::Photo => one(ctx, &Face { letter: String::new(), color: DARK, image: chat.photo }, at + o, size),
@@ -220,7 +226,7 @@ impl Pools {
                         }
                     }
                     What::More => {
-                        let says = format!("+{}", crowd.1);
+                        let says = format!("+{rest}");
                         let l = ctx.text.layout(&says, &TextStyle::new(40.0).weight(Weight::Semibold));
                         let r = Rect::from_center_size(at + o, Vec2::splat(size));
                         let mut p = ctx.painter(layer, Rect::EVERYTHING);
@@ -386,6 +392,8 @@ mod tests {
         assert_eq!(what(true, (3, 10), 120.0, 0.0), [Photo, Person(0), Person(1), Person(2), More]);
         assert_eq!(what(true, (3, 0), 120.0, 0.0), [Photo, Person(0), Person(1), Person(2)]);
         assert_eq!(what(true, (3, 10), 78.0, 0.0), [Photo, More]);
+        assert_eq!(what(true, (3, 0), 78.0, 0.0), [Photo, More]);
+        assert_eq!(what(true, (0, 0), 78.0, 0.0), [Photo]);
         assert_eq!(what(true, (3, 10), 48.0, 0.0), [Photo]);
         assert_eq!(what(true, (3, 10), 120.0, 1.0), [Photo]);
         assert_eq!(what(false, (3, 10), 120.0, 0.0), [Person(0), Person(1), Person(2), More]);
