@@ -209,6 +209,11 @@ fn waiting(folder: &Path, older: bool) -> Option<Note> {
     ((if older { v < Version::mine() } else { v > Version::mine() }) && same(&u.join(NEW), item)).then_some(note)
 }
 
+/// A newer version is here, and it is not the one that did not work.
+pub fn ready(folder: &Path) -> bool {
+    waiting(folder, false).is_some_and(|n| Some(n.version) != read(updates(folder).join("failed")))
+}
+
 pub enum Found {
     Nothing,
     /// It is here and can be put in place.
@@ -338,9 +343,8 @@ pub fn opening(folder: &Path) -> bool {
         return call_helper(&o).is_err();
     }
     // The PC was shut down before it could be put in place.
-    let bad = read(u.join("failed"));
     let auto = wanted(&glass_kit::store::Settings::open(folder));
-    if auto && waiting(folder, false).is_some_and(|n| Some(n.version) != bad) && install(folder, true, false).is_ok() {
+    if auto && ready(folder) && install(folder, true, false).is_ok() {
         return false;
     }
     for old in [HELPER, "trial", "reopen", "started", "brought", "fetched.part"] {
