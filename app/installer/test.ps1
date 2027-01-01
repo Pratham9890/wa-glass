@@ -66,7 +66,9 @@ $version = (Get-Item $New).VersionInfo.ProductVersion.Trim()
 # Stands in for chats and a login, nothing real.
 $kept = @((Join-Path $data 'accounts\sample\messages.db'), (Join-Path $data 'settings.txt'))
 $null = New-Item -ItemType Directory (Split-Path $kept[0])
-$kept | ForEach-Object { Set-Content $_ "sample $_" }
+Set-Content $kept[0] 'sample messages'
+$setting = 'installer-test=preserve'
+Set-Content $kept[1] $setting -Encoding ascii
 $before = $kept | ForEach-Object { Get-Hash $_ }
 
 'A portable copy is left alone'
@@ -107,6 +109,7 @@ Assert 'the data is as it was' (Test-Data)
 Assert 'the older installer refuses' ((Invoke-Quiet $Old)[-1] -ne 0)
 Assert 'the newer version stays' ((Get-Hash $installed) -eq (Get-Hash $Exe) -and (Get-Entry).DisplayVersion -eq $version)
 
+Assert 'the refused downgrade preserves both files' (Test-Data)
 if ($Start) {
     'The installed app, with made-up people and no connection'
     $report = Join-Path $logs 'check.txt'
@@ -115,6 +118,10 @@ if ($Start) {
     if (-not $p.WaitForExit(120000)) { $p.Kill(); throw 'FAILED: the app did not end by itself' }
     Assert 'it ran and wrote its report' ($p.ExitCode -eq 0 -and (Test-Path $report))
     Get-Content $report
+    # First launch can add settings. Only accept that rewrite if the original entry survives.
+    Assert 'startup keeps the sample setting' ((Get-Content $kept[1]) -ccontains $setting)
+    Assert 'startup leaves the database untouched' ((Get-Hash $kept[0]) -eq $before[0])
+    $before[1] = Get-Hash $kept[1]
     Assert 'it did not crash' (-not (Test-Path (Join-Path $data 'crash.txt')))
 }
 
