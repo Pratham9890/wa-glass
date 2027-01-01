@@ -2,7 +2,7 @@
 //! chats from the disk into the window. Nothing here waits, everything slow
 //! runs beside the window and comes back later.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -127,8 +127,13 @@ pub struct Office {
     typing_since: HashMap<usize, f64>,
     /// Came while the window was hidden.
     held: Inbox,
+    /// Came before that, and goes into the chats a few at a time.
+    due: VecDeque<(String, News)>,
     pending: Pending,
 }
+
+/// So long a frame may take in what came.
+const AT_ONCE: Duration = Duration::from_millis(4);
 
 impl Office {
     pub fn new(ctx: &Context) -> Self {
@@ -143,6 +148,7 @@ impl Office {
             writing: None,
             typing_since: HashMap::new(),
             held: Inbox::default(),
+            due: VecDeque::new(),
             pending: Pending::default(),
         }
     }
@@ -671,7 +677,12 @@ impl Pools {
         if self.made_up {
             return;
         }
-        for back in self.office.back.done() {
+        let backs = self.office.back.done();
+        // What is read from the disk may have these in it: they go first.
+        if backs.iter().any(|b| matches!(b, Back::World { .. } | Back::Messages { .. } | Back::Unread { .. })) {
+            self.take_held(ctx, shell, None);
+        }
+        for back in backs {
             let here = self.office.key();
             match back {
                 Back::World { key, chats, people } if key == here => self.got_world(shell, chats, people),
@@ -719,11 +730,11 @@ impl Pools {
         }
         self.listen(shell);
         self.office.pending = Pending::default();
-        for (key, news) in std::mem::take(&mut self.office.held).events {
-            let Some(n) = self.office.all.iter().position(|a| a.info.key == key) else { continue };
-            self.heard(ctx, shell, n, news);
-            ctx.request_repaint();
-        }
+        let held = std::mem::take(&mut self.office.held);
+        self.office.due.extend(held.events);
+        // Another account is coming: what belongs to this one is not for it.
+        let most = self.office.going.is_none().then_some(AT_ONCE);
+        self.take_held(ctx, shell, most);
 
         // Whether you are here yourself.
         let front = !shell.testing && win::in_front(shell.window);
@@ -749,6 +760,22 @@ impl Pools {
                 self.wrote(k, false, now);
             } else {
                 ctx.request_repaint_after(Duration::from_secs_f64((4.05 - (now - since)).max(0.01)));
+            }
+        }
+    }
+
+    /// What came goes into the chats, in its order. After a long time behind
+    /// the notch that can be a lot: then the rest waits for the next frame, so
+    /// that the window keeps moving.
+    fn take_held(&mut self, ctx: &mut Context, shell: &mut Shell, most: Option<Duration>) {
+        let start = std::time::Instant::now();
+        while let Some((key, news)) = self.office.due.pop_front() {
+            if let Some(n) = self.office.all.iter().position(|a| a.info.key == key) {
+                self.heard(ctx, shell, n, news);
+            }
+            ctx.request_repaint();
+            if most.is_some_and(|m| start.elapsed() > m) {
+                break;
             }
         }
     }
