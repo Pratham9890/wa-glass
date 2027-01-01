@@ -102,7 +102,10 @@ impl<A: GlassApp> Shots<A> {
     /// Lets real time pass, for work that takes longer.
     pub fn wait(&mut self, seconds: f32) {
         let end = std::time::Instant::now() + Duration::from_secs_f32(seconds);
-        while std::time::Instant::now() < end {
+        let mut frames = 0.0;
+        // At least as many frames as belong to it, also where drawing is slow.
+        while std::time::Instant::now() < end || frames * FRAME < seconds as f64 {
+            frames += 1.0;
             self.step(&[]);
             std::thread::sleep(Duration::from_millis(8));
         }
